@@ -1,3 +1,5 @@
+"""Local SQLite store, demo seeding, pagination cursor helpers, and typed domain exceptions."""
+
 import base64
 import hashlib
 import json

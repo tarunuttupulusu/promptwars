@@ -1,3 +1,5 @@
+"""Claim submission, staff verification review, physical custody tracking, and atomic pickup handover."""
+
 import hashlib
 import hmac
 import json
@@ -15,15 +17,19 @@ MAX_ATTEMPTS = 5
 
 
 class InvalidPickup(DomainError):
+    """Conflict error returned when a pickup code fails verification or exceeds attempts."""
+
     def __init__(self):
         super().__init__(409, "INVALID_PICKUP_CODE", "The pickup code is invalid or expired.")
 
 
 def claim_out(row):
+    """Serialize a claim row into the validated API schema."""
     return ClaimOut.model_validate(dict(row)).model_dump(mode="json")
 
 
 def code_hash(code, salt):
+    """Derive a salted PBKDF2-HMAC-SHA256 digest for a 6-digit pickup code."""
     return hashlib.pbkdf2_hmac("sha256", code.encode(), salt, 210_000)
 
 
@@ -473,16 +479,21 @@ class Recovery:
             raise conflict("This pickup session is no longer available.")
         return self.issue_response(claim, session_id, collection_code(self.d.store.signing_key, session["token_salt"]), session["expires_at"])
 
-    def handover(self, claim_id, data):
+    def _verify_handover_ready(self, claim_id, data):
         claim = self.d.claim(claim_id, staff=True)
         self.d.version(claim, data.expected_claim_version)
         if claim["state"] != "ready_for_collection" or not self.in_custody(claim["found_report_id"]):
             raise conflict("This claim is not ready for handover.")
-        items = self.d.all("SELECT * FROM reports WHERE id IN (?,?) ORDER BY id",
-                           (claim["lost_report_id"], claim["found_report_id"]))
+        items = self.d.all(
+            "SELECT * FROM reports WHERE id IN (?,?) ORDER BY id",
+            (claim["lost_report_id"], claim["found_report_id"]),
+        )
         if len(items) != 2 or any(x["state"] != "reserved" or x["reserved_claim_id"] != claim["id"] for x in items):
             raise conflict("The item reservation has changed.")
-        session = self.d.one("SELECT * FROM pickup_sessions WHERE id=? AND claim_id=?", (str(data.pickup_session_id), claim["id"]))
+        session = self.d.one(
+            "SELECT * FROM pickup_sessions WHERE id=? AND claim_id=?",
+            (str(data.pickup_session_id), claim["id"]),
+        )
         timestamp = now()
         if not session or session["revoked_at"] or session["consumed_at"] or session["expires_at"] <= timestamp or session["failed_attempts"] >= MAX_ATTEMPTS:
             raise InvalidPickup()
@@ -490,20 +501,25 @@ class Recovery:
             self.d.put("UPDATE pickup_sessions SET failed_attempts=failed_attempts+1 WHERE id=?", (session["id"],))
             self.d.audit(claim["campus_id"], "pickup.invalid_code", "claim", claim["id"])
             raise InvalidPickup()
-        receipt = uid()
         found = next(x for x in items if x["kind"] == "found")
+        return claim, found, session, timestamp
+
+    def handover(self, claim_id, data):
+        """Verify the claimant's 6-digit code and atomically complete custody release and return receipt."""
+        claim, found, session, timestamp = self._verify_handover_ready(claim_id, data)
+        receipt = uid()
         self.d.put(
             "INSERT INTO handovers(id,claim_id,found_report_id,lost_report_id,pickup_session_id,staff_id,completed_at,idempotency_key) VALUES (?,?,?,?,?,?,?,?)",
             (receipt, claim["id"], found["id"], claim["lost_report_id"], session["id"], self.d.actor, timestamp, self.d.idempotency_key),
         )
         self.d.put("UPDATE pickup_sessions SET consumed_at=? WHERE id=?", (timestamp, session["id"]))
         self.d.put(
-            """UPDATE reports SET state='returned',reserved_claim_id=NULL,row_version=row_version+1,updated_at=?
-               WHERE reserved_claim_id=?""", (timestamp, claim["id"]),
+            "UPDATE reports SET state='returned',reserved_claim_id=NULL,row_version=row_version+1,updated_at=? WHERE reserved_claim_id=?",
+            (timestamp, claim["id"]),
         )
         self.d.put("UPDATE report_listings SET publication_state='hidden',preview_image_id=NULL WHERE report_id=?", (found["id"],))
         self.d.put(
-            """UPDATE matches SET state='closed',updated_at=? WHERE lost_report_id IN (?,?) OR found_report_id IN (?,?)""",
+            "UPDATE matches SET state='closed',updated_at=? WHERE lost_report_id IN (?,?) OR found_report_id IN (?,?)",
             (timestamp, claim["lost_report_id"], found["id"], claim["lost_report_id"], found["id"]),
         )
         competing = self.d.all(
@@ -512,15 +528,16 @@ class Recovery:
             (claim["id"], claim["lost_report_id"], found["id"]),
         )
         for other in competing:
-            self.d.put("UPDATE claims SET state='superseded',row_version=row_version+1,updated_at=? WHERE id=?",
-                       (timestamp, other["id"]))
+            self.d.put("UPDATE claims SET state='superseded',row_version=row_version+1,updated_at=? WHERE id=?", (timestamp, other["id"]))
             latest = self.d.one("SELECT * FROM claims WHERE id=?", (other["id"],))
             self.claim_event(latest, "claim.superseded", "Claim closed", "The item is no longer available.")
         self.d.put("UPDATE claims SET state='returned',row_version=row_version+1,updated_at=? WHERE id=?", (timestamp, claim["id"]))
         result = self.d.claim(claim_id, staff=True)
         location = self.custody_status(found["id"])["location_id"]
-        self.d.put("INSERT INTO custody_events(id,found_report_id,campus_id,staff_id,location_id,action,note_private,created_at) VALUES (?,?,?,?,?,'released',NULL,?)",
-                   (uid(), found["id"], found["campus_id"], self.d.actor, location, timestamp))
+        self.d.put(
+            "INSERT INTO custody_events(id,found_report_id,campus_id,staff_id,location_id,action,note_private,created_at) VALUES (?,?,?,?,?,'released',NULL,?)",
+            (uid(), found["id"], found["campus_id"], self.d.actor, location, timestamp),
+        )
         self.d.audit(claim["campus_id"], "handover.completed", "claim", claim["id"])
         self.claim_event(result, "handover.completed", "Item returned", "Staff recorded the completed handover.")
         staff_profile = self.d.one("SELECT display_name FROM profiles WHERE user_id=?", (self.d.actor,))

@@ -1,3 +1,5 @@
+"""Strict Pydantic request and response schemas enforcing allowlisted fields (`extra='forbid'`)."""
+
 from datetime import datetime
 from typing import Annotated, Literal
 from uuid import UUID

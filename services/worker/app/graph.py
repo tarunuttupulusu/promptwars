@@ -1,3 +1,5 @@
+"""LangGraph-compatible report intake and interrupt-guarded human-verification workflow graphs."""
+
 from dataclasses import dataclass
 from typing import Callable, Optional
 

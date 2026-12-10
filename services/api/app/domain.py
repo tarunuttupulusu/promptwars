@@ -1,3 +1,5 @@
+"""Core campus membership, authorization boundary, audit trail, and notification domain logic."""
+
 import json
 from sqlite3 import IntegrityError
 
@@ -5,6 +7,7 @@ from .store import PERSONAS, conflict, demo_id, denied, encode, invalid, missing
 
 
 class Domain:
+    """Request-scoped domain context enforcing campus membership and role authorization."""
     def __init__(self, db, actor, request_id, store, idempotency_key=None):
         self.db = db
         self.actor = actor

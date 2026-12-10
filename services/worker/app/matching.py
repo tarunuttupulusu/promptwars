@@ -1,3 +1,5 @@
+"""Deterministic baseline and semantic embedding scoring functions for lost/found candidate ranking."""
+
 import math
 import re
 from datetime import datetime

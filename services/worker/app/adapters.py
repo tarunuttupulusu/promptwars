@@ -1,3 +1,5 @@
+"""Provider-neutral VisionExtractor, TextEmbedder, and QuestionGenerator adapters with strict validation."""
+
 import hashlib
 import json
 import os

@@ -1,4 +1,13 @@
+"""Deterministic domain intelligence for Foundry item normalization, pixel colour analysis, and verification prompts."""
+
+from __future__ import annotations
+
+import colorsys
+import io
 import re
+from dataclasses import dataclass
+
+from PIL import Image, ImageOps, UnidentifiedImageError
 
 TOKEN_RE = re.compile(r"[^\W_]{2,}", re.UNICODE)
 STOP_WORDS = {
@@ -98,8 +107,106 @@ FEATURE_PHRASES = (
     "brass keys", "resin strap", "hardcover", "soft case", "grid",
 )
 
+CATEGORY_QUESTIONS: dict[str, tuple[str, ...]] = {
+    "electronics": (
+        "Are there any stickers, scratches, or custom marks on the casing or near the ports?",
+        "Did it come inside a pouch or with a specific cable or accessory?",
+    ),
+    "drinkware": (
+        "Are there any stickers, dents, or initials on the bottle body or base?",
+        "What type of lid or cap does it have (screw, flip, straw)?",
+    ),
+    "keys": (
+        "How many keys or cards are attached, and what colour is the strap or clasp?",
+        "What non-public name, tag, or keyring charm is attached?",
+    ),
+    "documents": (
+        "How many keys or cards are attached, and what colour is the strap or clasp?",
+        "What non-public name, tag, or keyring charm is attached?",
+    ),
+    "accessories": (
+        "What distinct detail inside the frame, strap, or sleeve helps identify it?",
+        "Was it inside a case or pouch when misplaced?",
+    ),
+    "stationery": (
+        "What subject notes, sketches, or inscription appear on the inside pages?",
+        "Is there a bookmark, pen, or sticky note tucked inside?",
+    ),
+}
+
+DEFAULT_VERIFICATION_QUESTION = "Describe a non-public scratch, sticker, or inside detail only the owner would know."
+
+
+@dataclass(frozen=True)
+class CoordinatedWorkflowTrace:
+    """Audit summary of a report's coordinated agentic intake, vision, and matching pipeline."""
+
+    report_id: str
+    stages: tuple[str, ...]
+    vision_colour: str | None
+    feature_version: str
+
+
+def _classify_hsv_colour(hue_deg: float, sat: float, val: float) -> str:
+    """Map an HSV pixel triplet to Foundry's canonical colour vocabulary."""
+    if val < 0.22:
+        return "black"
+    if sat < 0.16:
+        return "white" if val > 0.78 else "silver"
+    if hue_deg < 18 or hue_deg >= 340:
+        return "pink" if val > 0.72 and sat < 0.55 else "red"
+    if hue_deg < 45:
+        return "brown" if val < 0.65 else "yellow"
+    if hue_deg < 72:
+        return "yellow"
+    if hue_deg < 165:
+        return "green"
+    if hue_deg < 255:
+        return "blue"
+    return "purple"
+
+
+def analyze_image_palette(content: bytes) -> dict[str, str]:
+    """Extract dominant colour, brightness, and aspect ratio cues from uploaded image bytes."""
+    try:
+        with Image.open(io.BytesIO(content)) as raw:
+            transposed = ImageOps.exif_transpose(raw)
+            width, height = transposed.size
+            sample = transposed.convert("RGB").resize((24, 24))
+    except (UnidentifiedImageError, Image.DecompressionBombError, OSError, ValueError):
+        return {}
+
+    pixels = list(sample.get_flattened_data()) if hasattr(sample, "get_flattened_data") else list(sample.getdata())
+    if not pixels:
+        return {}
+
+    buckets: dict[str, int] = {}
+    luminance_total = 0.0
+    for r, g, b in pixels:
+        rn, gn, bn = r / 255.0, g / 255.0, b / 255.0
+        luminance_total += 0.2126 * rn + 0.7152 * gn + 0.0722 * bn
+        h, s, v = colorsys.rgb_to_hsv(rn, gn, bn)
+        bucket = _classify_hsv_colour(h * 360.0, s, v)
+        buckets[bucket] = buckets.get(bucket, 0) + 1
+
+    # Prefer vivid object hues over plain studio white/silver backgrounds when both are present.
+    chromatic = {k: c for k, c in buckets.items() if k not in ("white", "silver")}
+    dominant = max(chromatic.items(), key=lambda item: item[1])[0] if chromatic and max(chromatic.values()) >= len(pixels) * 0.15 else max(buckets.items(), key=lambda item: item[1])[0]
+
+    avg_lum = luminance_total / len(pixels)
+    brightness = "dark" if avg_lum < 0.32 else "light" if avg_lum > 0.72 else "balanced"
+    ratio = width / max(height, 1)
+    aspect = "landscape" if ratio > 1.15 else "portrait" if ratio < 0.85 else "square"
+    return {
+        "dominant_colour": dominant,
+        "brightness": brightness,
+        "aspect": aspect,
+        "vision_source": "pil-pixel-analyzer-v1",
+    }
+
 
 def canonical_token(token: str) -> str:
+    """Normalize inflections and domain synonyms into canonical semantic tokens."""
     t = token.casefold()
     if t in SYNONYM_MAP:
         return SYNONYM_MAP[t]
@@ -113,6 +220,7 @@ def canonical_token(token: str) -> str:
 
 
 def canonical_colour(value: str | None) -> str | None:
+    """Normalize a colour phrase to its primary colour family name."""
     if not value:
         return None
     for part in TOKEN_RE.findall(value.casefold()):
@@ -121,23 +229,28 @@ def canonical_colour(value: str | None) -> str | None:
     return value.strip().casefold()
 
 
-def extract_features(safe_title: str, safe_desc: str, category: str, brand: str | None, model: str | None, colour: str | None):
+def extract_features(
+    safe_title: str,
+    safe_desc: str,
+    category: str,
+    brand: str | None,
+    model: str | None,
+    colour: str | None,
+    visual_features: dict[str, str] | None = None,
+):
+    """Extract normalized structured traits, provenance metadata, and canonical tokens for matching."""
     combined = f"{safe_title} {safe_desc} {brand or ''} {model or ''} {colour or ''}".strip()
     tokens = TOKEN_RE.findall(combined.casefold())
 
     detected_brand = brand.strip() if brand else None
     if not detected_brand:
-        for t in tokens:
-            if t in KNOWN_BRANDS:
-                detected_brand = KNOWN_BRANDS[t]
-                break
+        detected_brand = next((KNOWN_BRANDS[t] for t in tokens if t in KNOWN_BRANDS), None)
 
-    detected_colour = canonical_colour(colour)
-    if not detected_colour:
-        for t in tokens:
-            if t in COLOUR_ALIASES:
-                detected_colour = COLOUR_ALIASES[t]
-                break
+    detected_colour = canonical_colour(colour) or next((COLOUR_ALIASES[t] for t in tokens if t in COLOUR_ALIASES), None)
+    colour_source = "user" if colour else ("extracted" if detected_colour else None)
+    if not detected_colour and visual_features and visual_features.get("dominant_colour"):
+        detected_colour = canonical_colour(visual_features["dominant_colour"])
+        colour_source = "vision"
 
     detected_material = next((t for t in tokens if t in MATERIAL_TERMS), None)
     lowered = combined.casefold()
@@ -147,7 +260,10 @@ def extract_features(safe_title: str, safe_desc: str, category: str, brand: str 
     provenance = {"category": {"source": "user", "confidence": "high"}}
     if detected_colour:
         attributes["colour"] = detected_colour
-        provenance["colour"] = {"source": "user" if colour else "extracted", "confidence": "high" if colour else "medium"}
+        provenance["colour"] = {
+            "source": colour_source or "extracted",
+            "confidence": "high" if colour_source == "user" else "medium",
+        }
     if detected_brand:
         attributes["brand"] = detected_brand
         provenance["brand"] = {"source": "user" if brand else "extracted", "confidence": "high" if brand else "medium"}
@@ -161,38 +277,26 @@ def extract_features(safe_title: str, safe_desc: str, category: str, brand: str 
         attributes["distinctive_features"] = ", ".join(distinctive)
         provenance["distinctive_features"] = {"source": "extracted", "confidence": "medium"}
 
-    normalized_tokens = sorted({canonical_token(t) for t in tokens if t not in STOP_WORDS and t != "redacted"})
-    normalized_text = " ".join(normalized_tokens)
+    normalized_tokens = {canonical_token(t) for t in tokens if t not in STOP_WORDS and t != "redacted"}
+    if detected_colour:
+        normalized_tokens.add(detected_colour)
+    normalized_text = " ".join(sorted(normalized_tokens))
     return attributes, provenance, normalized_text
 
 
 def suggest_verification_questions(category: str, found_attrs: dict, missing_clues: list[str]) -> list[str]:
+    """Generate up to three neutral, non-leaking verification prompts for staff reviewing a claim."""
     cat = (category or "").casefold()
     questions: list[str] = []
 
     if any("brand" in m.casefold() for m in missing_clues) or not found_attrs.get("brand"):
         questions.append("What brand name or logo is visible on the item?")
+    if any("colour" in m.casefold() or "color" in m.casefold() for m in missing_clues) and not found_attrs.get("colour"):
+        questions.append("What is the primary colour or trim shade of the item?")
 
-    if cat == "electronics":
-        questions.append("Are there any stickers, scratches, or custom marks on the casing or near the ports?")
-        questions.append("Did it come inside a pouch or with a specific cable or accessory?")
-    elif cat == "drinkware":
-        questions.append("Are there any stickers, dents, or initials on the bottle body or base?")
-        questions.append("What type of lid or cap does it have (screw, flip, straw)?")
-    elif cat in ("keys", "documents"):
-        questions.append("How many keys or cards are attached, and what colour is the strap or clasp?")
-        questions.append("What non-public name, tag, or keyring charm is attached?")
-    elif cat == "accessories":
-        questions.append("What distinct detail inside the frame, strap, or sleeve helps identify it?")
-        questions.append("Was it inside a case or pouch when misplaced?")
-    elif cat == "stationery":
-        questions.append("What subject notes, sketches, or inscription appear on the inside pages?")
-        questions.append("Is there a bookmark, pen, or sticky note tucked inside?")
-    else:
-        questions.append("Describe a non-public scratch, sticker, or inside detail only the owner would know.")
-
+    questions.extend(CATEGORY_QUESTIONS.get(cat, (DEFAULT_VERIFICATION_QUESTION,)))
     questions.append("Roughly what time window and specific spot in that area was it last seen?")
-    # Return up to 3 deduplicated neutral questions
+
     seen: set[str] = set()
     unique: list[str] = []
     for q in questions:

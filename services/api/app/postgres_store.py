@@ -1,3 +1,5 @@
+"""PostgreSQL (pg8000) connection-pooled store and Supabase Storage adapter for Foundry."""
+
 import json
 import os
 import queue

@@ -1,3 +1,5 @@
+"""Validated image staging, EXIF-safe WebP thumbnail generation, pixel colour analysis, and signed downloads."""
+
 import hashlib
 import hmac
 import io
@@ -6,6 +8,7 @@ from pathlib import Path
 
 from PIL import Image, ImageOps, UnidentifiedImageError
 
+from .intelligence import analyze_image_palette
 from .inventory import Inventory
 from .schemas import MAX_IMAGE
 from .store import conflict, instant, invalid, missing, now, uid
@@ -15,6 +18,7 @@ MAX_PIXELS = 20_000_000
 
 
 def process_image(content, expected_mime):
+    """Validate image magic bytes and dimensions, strip EXIF, and produce an 850px WebP preview."""
     try:
         with Image.open(io.BytesIO(content)) as image:
             if image.format != MIME_FORMAT[expected_mime] or image.width * image.height > MAX_PIXELS or getattr(image, "is_animated", False):
@@ -30,10 +34,13 @@ def process_image(content, expected_mime):
 
 
 class Images:
+    """Report image upload lifecycle, moderation previews, and HMAC-signed content delivery."""
+
     def __init__(self, domain):
         self.d = domain
 
     def intent(self, report_id, data):
+        """Reserve an upload intent slot for an open report owned by the current actor."""
         report = self.d.report(report_id, owner=True)
         if report["state"] != "open":
             raise conflict("Only open reports can receive images.")
@@ -97,6 +104,7 @@ class Images:
         return {"id": intent["id"], "staged": True}
 
     def finalize(self, upload_id):
+        """Persist validated original/preview images, extract pixel features, and trigger coordinated rematching."""
         intent, report = self.active_intent(upload_id)
         if not intent["staged"]:
             raise conflict("Upload the image bytes before finalizing.")
@@ -108,6 +116,7 @@ class Images:
         if len(content) != intent["byte_size"]:
             raise invalid("The stored bytes do not match the upload intent.")
         preview = process_image(content, intent["media_type"])
+        visual_features = analyze_image_palette(content)
         if self.d.one("SELECT count(*) FROM report_images WHERE report_id=?", (report["id"],))[0] >= 3:
             raise conflict("A report may have at most three images.")
         image_id, timestamp = intent["id"], now()
@@ -134,11 +143,13 @@ class Images:
         )
         latest = self.d.report(report["id"], owner=True)
         inventory = Inventory(self.d)
+        inventory.extract_and_store_features(latest, visual_features=visual_features)
         inventory.project(latest)
         inventory.rematch(latest)
         inventory.queue(latest, "report.image_finalized")
         return {"id": image_id, "report_id": report["id"], "media_type": intent["media_type"],
-                "byte_size": len(content), "moderation_state": "pending", "row_version": latest["row_version"]}
+                "byte_size": len(content), "moderation_state": "pending", "row_version": latest["row_version"],
+                "visual_features": visual_features}
 
     def metadata(self, report_id):
         return [dict(row) for row in self.d.all(

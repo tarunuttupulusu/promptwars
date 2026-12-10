@@ -1,3 +1,5 @@
+"""Durable lease-based workflow job runner with exponential backoff retries and outbox deduplication."""
+
 import random
 import time
 from dataclasses import dataclass

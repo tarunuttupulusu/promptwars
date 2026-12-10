@@ -1,3 +1,5 @@
+"""Fictional campus retrieval benchmark measuring recall@1, recall@3, and safe abstention accuracy."""
+
 import argparse
 import json
 

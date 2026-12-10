@@ -1,3 +1,5 @@
+"""Inventory report creation, redacted listing projection, intelligent candidate matching, and moderation."""
+
 import json
 import re
 from datetime import datetime
@@ -20,14 +22,17 @@ SENSITIVE = re.compile(
 
 
 def safe_text(text):
+    """Redact emails, URLs, phone numbers, and serial identifiers from public text."""
     return SENSITIVE.sub("[redacted]", text).strip()
 
 
 def report_out(row):
+    """Serialize a validated report database row into the public API response shape."""
     return ReportOut.model_validate(dict(row)).model_dump(mode="json")
 
 
 def listing_out(row):
+    """Serialize a report_listings row into a safe campus listing dictionary."""
     return {
         "id": row["report_id"],
         "report_id": row["report_id"],
@@ -44,36 +49,16 @@ def listing_out(row):
     }
 
 
-def score_pair(lost, found, lost_loc=None, found_loc=None):
-    def raw_tokens(row):
-        text = " ".join(row[field] or "" for field in ("title", "description", "brand", "model", "colour"))
-        return set(TOKEN.findall(safe_text(text).casefold())) - STOP_WORDS - {"redacted"}
+def _extract_report_tokens(row, extra_colour: str | None = None) -> tuple[set[str], set[str]]:
+    raw_parts = [row[field] or "" for field in ("title", "description", "brand", "model", "colour")]
+    if extra_colour:
+        raw_parts.append(extra_colour)
+    raw = set(TOKEN.findall(safe_text(" ".join(raw_parts)).casefold())) - STOP_WORDS - {"redacted"}
+    return raw, {canonical_token(t) for t in raw}
 
-    def semantic_tokens(row):
-        return {canonical_token(t) for t in raw_tokens(row)}
 
-    first_raw, second_raw = raw_tokens(lost), raw_tokens(found)
-    first_sem, second_sem = semantic_tokens(lost), semantic_tokens(found)
-    exact_overlap = len(first_raw & second_raw)
-    sem_overlap = len(first_sem & second_sem)
-    union_sem = first_sem | second_sem
-
-    points, supporting, conflicting, absent = 0, [], [], []
-    if lost["category"].casefold() == found["category"].casefold():
-        points += 30
-        supporting.append("Same item category")
-    else:
-        conflicting.append("Different item categories")
-
-    if sem_overlap:
-        points += round(40 * sem_overlap / max(len(union_sem), 1))
-        if exact_overlap:
-            supporting.append("Overlapping item descriptions and terms")
-        else:
-            supporting.append("Semantically related item terms")
-    else:
-        conflicting.append("No shared descriptive terms")
-
+def _score_location_and_time(lost, found, lost_loc, found_loc, supporting, conflicting) -> int:
+    points = 0
     if lost["event_location_id"] == found["event_location_id"]:
         points += 20
         supporting.append("Same reported campus location")
@@ -101,9 +86,14 @@ def score_pair(lost, found, lost_loc=None, found_loc=None):
         supporting.append("Reported times within one week")
     else:
         conflicting.append("Reported times more than a week apart")
+    return points
 
-    # Structured attribute agreement & contradiction check (colour aliases + brand + model)
-    l_col, r_col = canonical_colour(lost["colour"]), canonical_colour(found["colour"])
+
+def _score_attributes(lost, found, supporting, conflicting, absent, *, lost_attrs=None, found_attrs=None) -> int:
+    points = 0
+    lost_colour_raw = lost["colour"] or (lost_attrs or {}).get("colour")
+    found_colour_raw = found["colour"] or (found_attrs or {}).get("colour")
+    l_col, r_col = canonical_colour(lost_colour_raw), canonical_colour(found_colour_raw)
     if l_col and r_col:
         if l_col == r_col:
             points += 6
@@ -111,11 +101,12 @@ def score_pair(lost, found, lost_loc=None, found_loc=None):
         else:
             points -= 10
             conflicting.append("Different reported colour")
-    elif not l_col or not r_col:
+    else:
         absent.append("Colour missing on one or both reports")
 
     for field in ("brand", "model"):
-        left, right = lost[field], found[field]
+        left = lost[field] or (lost_attrs or {}).get(field)
+        right = found[field] or (found_attrs or {}).get(field)
         if left and right:
             if left.casefold() == right.casefold():
                 points += 6
@@ -125,6 +116,32 @@ def score_pair(lost, found, lost_loc=None, found_loc=None):
                 conflicting.append(f"Different reported {field}")
         else:
             absent.append(f"{field.capitalize()} information on one or both reports")
+    return points
+
+
+def score_pair(lost, found, lost_loc=None, found_loc=None, *, lost_attrs=None, found_attrs=None):
+    """Score lost/found compatibility using category, semantics, vision colour, location, and time."""
+    first_raw, first_sem = _extract_report_tokens(lost, (lost_attrs or {}).get("colour"))
+    second_raw, second_sem = _extract_report_tokens(found, (found_attrs or {}).get("colour"))
+    exact_overlap = len(first_raw & second_raw)
+    sem_overlap = len(first_sem & second_sem)
+    union_sem = first_sem | second_sem
+
+    points, supporting, conflicting, absent = 0, [], [], []
+    if lost["category"].casefold() == found["category"].casefold():
+        points += 30
+        supporting.append("Same item category")
+    else:
+        conflicting.append("Different item categories")
+
+    if sem_overlap:
+        points += round(40 * sem_overlap / max(len(union_sem), 1))
+        supporting.append("Overlapping item descriptions and terms" if exact_overlap else "Semantically related item terms")
+    else:
+        conflicting.append("No shared descriptive terms")
+
+    points += _score_location_and_time(lost, found, lost_loc, found_loc, supporting, conflicting)
+    points += _score_attributes(lost, found, supporting, conflicting, absent, lost_attrs=lost_attrs, found_attrs=found_attrs)
 
     points = max(0, min(100, points))
     coverage = "strong" if len(supporting) >= 4 else "partial" if len(supporting) >= 2 else "weak"
@@ -137,10 +154,20 @@ def score_pair(lost, found, lost_loc=None, found_loc=None):
 
 
 class Inventory:
+    """Domain service for report intake, feature extraction, candidate matching, and board moderation."""
+
     def __init__(self, domain):
         self.d = domain
 
+    def _extracted_attrs(self, report) -> dict:
+        row = self.d.one(
+            "SELECT attributes FROM report_features WHERE report_id=? AND source_version=? ORDER BY updated_at DESC LIMIT 1",
+            (report["id"], report["row_version"]),
+        )
+        return json.loads(row["attributes"]) if row and row["attributes"] else {}
+
     def queue(self, report, reason):
+        """Queue an asynchronous report-processing job and append an audit event."""
         self.d.put(
             """INSERT OR IGNORE INTO workflow_jobs(id,report_id,kind,source_version,available_at,dedupe_key)
                VALUES (?,?,'process_report',?,?,?)""",
@@ -150,9 +177,17 @@ class Inventory:
                      f'{reason}:{report["id"]}:{report["row_version"]}')
 
     def pair(self, lost, found, *, forced=False):
+        """Evaluate and persist a candidate match record between an opposite-kind report pair."""
         lost_loc = self.d.one("SELECT name,aliases FROM locations WHERE id=?", (lost["event_location_id"],))
         found_loc = self.d.one("SELECT name,aliases FROM locations WHERE id=?", (found["event_location_id"],))
-        score, evidence, overlap = score_pair(lost, found, lost_loc=lost_loc, found_loc=found_loc)
+        score, evidence, overlap = score_pair(
+            lost,
+            found,
+            lost_loc=lost_loc,
+            found_loc=found_loc,
+            lost_attrs=self._extracted_attrs(lost),
+            found_attrs=self._extracted_attrs(found),
+        )
         qualifies = (
             score >= MIN_MATCH_POINTS and overlap > 0 and
             lost["category"].casefold() == found["category"].casefold()
@@ -273,7 +308,8 @@ class Inventory:
         self.queue(report, "report.created")
         return report_out(self.d.report(row["id"], owner=True))
 
-    def extract_and_store_features(self, report):
+    def extract_and_store_features(self, report, *, visual_features=None):
+        """Extract canonical text and optional image palette features and persist them safely."""
         attrs, prov, norm_text = extract_features(
             safe_text(report["title"]),
             safe_text(report["description"]),
@@ -281,14 +317,16 @@ class Inventory:
             safe_text(report["brand"]) if report["brand"] else None,
             safe_text(report["model"]) if report["model"] else None,
             safe_text(report["colour"]) if report["colour"] else None,
+            visual_features=visual_features,
         )
+        extraction_model = "intelligent-vision-v2" if visual_features else "intelligent-nlp-v2"
         self.save_features(
             report["id"],
             report["row_version"],
             norm_text,
             attrs,
             provenance=prov,
-            extraction_model="intelligent-nlp-v2",
+            extraction_model=extraction_model,
             embedding_model="canonical-synonym-v2",
             feature_version="v2",
         )

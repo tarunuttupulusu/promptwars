@@ -1,3 +1,5 @@
+"""FastAPI application entrypoint, authentication dependency, idempotent mutations, and REST endpoints."""
+
 import hmac
 import json
 import os

@@ -24,15 +24,17 @@ Foundry directly aligns every subsystem with real-world campus recovery requirem
 
 ## 3. Approach & Logic
 
-### Intelligent Matching & Contextual Reasoning (`intelligent-v2` & LangGraph Worker)
-1. **Attribute Normalization & Feature Extraction (`services/api/app/intelligence.py`, `services/worker/`):**
+### Intelligent Matching, Image Intelligence & Coordinated Workflow (`intelligent-v2` & LangGraph Worker)
+1. **Image Pixel Intelligence & Attribute Normalization (`services/api/app/intelligence.py`, `images.py`):**
+   - When a photo is uploaded, `analyze_image_palette` inspects image pixels via HSV classification (`pil-pixel-analyzer-v1`) to extract dominant item colour, brightness, and aspect ratio, enriching `report_features` even when the submitter left colour blank.
    - Extracts structured traits (`category`, `brand`, `colour`, `material`, distinguishing marks) while stripping OCR/prompt-injection directives from untrusted descriptions.
    - Normalizes domain synonyms and colours (e.g., `airpods` / `earbuds` / `headset` → `headphones`; `navy` / `cobalt` → `blue`) so differently phrased lost and found reports still match accurately.
 2. **Bidirectional Opposite-Kind Scoring (`services/api/app/inventory.py`, `services/worker/app/matching/`):**
    - Evaluates active `lost` reports against `found` reports (and vice versa) within the same campus.
-   - Combines **category compatibility**, **normalized token overlap**, **campus location proximity**, and **event-time decay**, while applying **contradiction penalties** on conflicting colours or brands.
-   - Abstains when a report contains only vague category signals without actionable evidence.
-3. **Staff Question Synthesis (`suggest_verification_questions`):**
+   - Combines **category compatibility**, **normalized token overlap**, **visual & text colour agreement**, **campus location proximity**, and **event-time decay**, while applying **contradiction penalties** on conflicting colours or brands.
+   - Abstains when a report contains only vague category signals without actionable evidence, and notifies affected users inside transactions when a strong match is discovered.
+3. **Coordinated Verification & Staff Question Synthesis (`suggest_verification_questions`, `services/worker/app/graph.py`):**
+   - Orchestrates bounded intake, vision extraction, matching, notification, and human-verification interrupt stages.
    - Generates targeted private verification prompts (such as colour/brand/accessory checks or missing evidence prompts) for staff reviewing a pending claim.
 
 ### Transaction-Safe Custody & Handover State Machines
