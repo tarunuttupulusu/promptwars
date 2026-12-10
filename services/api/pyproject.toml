@@ -1,0 +1,23 @@
+[project]
+name = "foundry-api"
+version = "1.0.0"
+description = "Foundry Lost & Found Detective FastAPI service"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.166.0",
+    "httpx>=0.29.0",
+    "pillow>=13.0.0",
+    "pydantic>=2.14.4",
+    "pyjwt[crypto]>=2.15.1",
+    "python-multipart>=0.0.34",
+    "uvicorn>=0.56.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=9.2.0",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["../.."]
+testpaths = ["../../tests/api"]

@@ -1,0 +1,15 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "foundry-worker"
+version = "0.1.0"
+requires-python = ">=3.11"
+dependencies = ["pydantic>=2", "httpx>=0.27", "pytest>=8", "pytest-asyncio>=1", "langgraph>=1"]
+
+[tool.pytest.ini_options]
+asyncio_default_fixture_loop_scope = "function"
+
+[tool.setuptools.packages.find]
+include = ["app*"]
