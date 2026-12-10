@@ -1,7 +1,7 @@
 import math
 import re
 from datetime import datetime
-from typing import Iterable, Mapping, Optional
+from typing import Iterable, Mapping
 
 
 def _tokens(text: str) -> set[str]:

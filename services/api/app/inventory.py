@@ -4,7 +4,7 @@ from datetime import datetime
 
 from .intelligence import canonical_colour, canonical_token, extract_features
 from .schemas import ReportOut
-from .store import conflict, denied, encode, instant, invalid, missing, now, paginate, uid
+from .store import conflict, encode, instant, invalid, missing, now, paginate, uid
 
 ENGINE = "intelligent-v2"
 MIN_MATCH_POINTS = 55

@@ -4,7 +4,7 @@ import queue
 import re
 import sqlite3
 import ssl
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -165,6 +165,8 @@ class PgConnection:
             if code in ("40001", "40P01"):
                 raise sqlite3.OperationalError(detail.get("M", str(exc))) from exc
             raise
+        except pg8000.exceptions.InterfaceError as exc:
+            raise sqlite3.OperationalError(f"PostgreSQL connection interrupted: {exc}") from exc
         finally:
             cur.close()
 
@@ -242,6 +244,11 @@ class PostgresStore:
             cur.close()
         return raw
 
+    @staticmethod
+    def _close_quietly(raw) -> None:
+        with suppress(Exception):
+            raw.close()
+
     def _acquire_raw(self):
         while True:
             try:
@@ -252,25 +259,16 @@ class PostgresStore:
                 raw.rollback()
                 return raw
             except Exception:
-                try:
-                    raw.close()
-                except Exception:
-                    pass
+                self._close_quietly(raw)
 
     def _release_raw(self, raw, *, broken: bool = False) -> None:
         if broken:
-            try:
-                raw.close()
-            except Exception:
-                pass
+            self._close_quietly(raw)
             return
         try:
             self._pool.put_nowait(raw)
         except queue.Full:
-            try:
-                raw.close()
-            except Exception:
-                pass
+            self._close_quietly(raw)
 
     def close(self) -> None:
         """Drain pooled DB connections and close the shared HTTP client."""
@@ -279,10 +277,7 @@ class PostgresStore:
                 raw = self._pool.get_nowait()
             except queue.Empty:
                 break
-            try:
-                raw.close()
-            except Exception:
-                pass
+            self._close_quietly(raw)
         self._http.close()
 
     @contextmanager
@@ -295,10 +290,8 @@ class PostgresStore:
             raw.commit()
         except sqlite3.OperationalError:
             broken = True
-            try:
+            with suppress(Exception):
                 raw.rollback()
-            except Exception:
-                pass
             raise
         except BaseException:
             try:

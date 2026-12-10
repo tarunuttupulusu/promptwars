@@ -107,3 +107,54 @@ def test_postgres_store_pool_reuses_healthy_connections_and_closes(monkeypatch, 
 
     store.close()
     assert created[0].closed is True
+
+
+def test_postgres_store_discards_broken_connection_on_interface_error(monkeypatch, tmp_path):
+    import sqlite3
+    import pg8000.exceptions
+
+    created = []
+
+    class BrokenCursor:
+        description = None
+        rowcount = 0
+
+        def execute(self, sql, params=None):
+            if "SELECT" in sql:
+                raise pg8000.exceptions.InterfaceError("connection lost")
+
+        def close(self):
+            pass
+
+    class FakeConn:
+        def __init__(self):
+            self.autocommit = True
+            self.closed = False
+
+        def cursor(self):
+            return BrokenCursor()
+
+        def commit(self):
+            pass
+
+        def rollback(self):
+            pass
+
+        def close(self):
+            self.closed = True
+
+    def fake_connect(**kwargs):
+        conn = FakeConn()
+        created.append(conn)
+        return conn
+
+    monkeypatch.setattr("services.api.app.postgres_store.pg8000.dbapi.connect", fake_connect)
+    store = PostgresStore("postgresql://user:pass@db.example.com:5432/postgres", tmp_path, pool_size=2)
+
+    with pytest.raises(sqlite3.OperationalError, match="interrupted"):
+        with store.connection() as db:
+            db.execute("SELECT 1")
+
+    assert len(created) == 1
+    assert created[0].closed is True
+    store.close()

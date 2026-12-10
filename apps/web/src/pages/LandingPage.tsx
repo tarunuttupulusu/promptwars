@@ -143,7 +143,15 @@ export function LandingPage() {
 
   return (
     <div className="min-h-screen bg-white text-[#111827]">
+      <a
+        href="#landing-main"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-full focus:bg-[#111827] focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-white"
+      >
+        Skip to main content
+      </a>
+
       {/* SECTION 1 & 2: Sky-Blue Cloud Hero + Floating Pill Navigation */}
+      <main id="landing-main">
       <section className="bg-sky-hero relative overflow-hidden pb-6 pt-3 sm:pb-10">
         <SkyCloudsBackdrop />
 
@@ -590,6 +598,7 @@ export function LandingPage() {
           </div>
         </div>
       </section>
+      </main>
 
       {/* SECTION 9: Sunny Meadow & Grassy Sky Footer */}
       <footer className="bg-meadow-footer pt-8">
