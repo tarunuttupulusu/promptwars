@@ -1,10 +1,21 @@
 import { defineConfig } from '@playwright/test';
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 
 const repoRoot = path.resolve(__dirname, '../..');
-const e2eDataDir = path.resolve(__dirname, '.e2e_data');
-fs.rmSync(e2eDataDir, { recursive: true, force: true });
+const host = '127.0.0.1';
+const apiPort = 18080;
+const webPort = 14173;
+const apiUrl = `http://${host}:${apiPort}`;
+const webUrl = `http://${host}:${webPort}`;
+const e2eDataDir = path.join(os.tmpdir(), `foundry-e2e-${randomUUID()}`);
+
+// Playwright also imports this config in its workers while the API is running.
+if (process.env.TEST_WORKER_INDEX === undefined) {
+  process.once('exit', () => fs.rmSync(e2eDataDir, { recursive: true, force: true, maxRetries: 3 }));
+}
 
 const pythonExe =
   process.platform === 'win32'
@@ -16,31 +27,30 @@ export default defineConfig({
   timeout: 60_000,
   retries: 0,
   use: {
-    baseURL: 'http://127.0.0.1:4173',
+    baseURL: webUrl,
     headless: true,
   },
   webServer: [
     {
-      command: `"${pythonExe}" -m uvicorn services.api.app.main:app --host 127.0.0.1 --port 8000`,
+      command: `"${pythonExe}" -m uvicorn services.api.app.main:app --host ${host} --port ${apiPort}`,
       cwd: repoRoot,
-      url: 'http://127.0.0.1:8000/api/v1/health',
+      url: `${apiUrl}/api/v1/health`,
       reuseExistingServer: false,
       timeout: 30_000,
       env: {
-        ...(process.env as Record<string, string>),
         ENV: 'development',
         DEMO_MODE: 'true',
-        ALLOWED_ORIGINS:
-          'http://localhost:5173,http://127.0.0.1:5173,http://localhost:4173,http://127.0.0.1:4173',
+        ALLOWED_ORIGINS: webUrl,
         FOUNDRY_DATA_DIR: e2eDataDir,
       },
     },
     {
-      command: 'npm run preview -- --port 4173 --host 127.0.0.1',
+      command: `npm run preview -- --port ${webPort} --host ${host} --strictPort`,
       cwd: path.resolve(__dirname, '../../apps/web'),
-      url: 'http://127.0.0.1:4173',
+      url: webUrl,
       reuseExistingServer: false,
       timeout: 30_000,
+      env: { FOUNDRY_PREVIEW_API_URL: apiUrl },
     },
   ],
 });

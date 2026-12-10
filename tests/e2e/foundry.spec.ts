@@ -38,6 +38,28 @@ test.describe('Foundry Cloud & Meadow Browser Acceptance', () => {
     await expect(page.getByText('Report Smarter. Match Faster.')).toBeVisible();
   });
 
+  test('guided demo takes a first-time visitor from the landing page to match evidence', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto('/');
+    await page.getByRole('link', { name: 'Try the demo', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Recover the missing headphones' })).toBeVisible();
+    await page.getByRole('button', { name: 'Start sample report' }).click();
+
+    await expect(page.getByRole('heading', { name: 'Report Lost or Found Item' })).toBeVisible();
+    await expect(page.getByLabel(/Item title/i)).toHaveValue('Black wireless headphones');
+    await page.getByRole('button', { name: /Next: Location & Time/i }).click();
+    await page.getByRole('button', { name: /Next: Photos & Clue/i }).click();
+    await page.getByRole('button', { name: /Next: Review/i }).click();
+    await page.getByRole('button', { name: /Submit Report/i }).click();
+
+    await expect(page).toHaveURL(/\/matches\//);
+    await expect(page.getByText(/overlapping item descriptions/i)).toBeVisible();
+    await page.getByRole('link', { name: 'Demo guide', exact: true }).click();
+    await page.getByRole('button', { name: 'Open staff desk as Sam' }).click();
+    await expect(page).toHaveURL(/\/staff$/);
+    await expect(page.getByRole('button', { name: /Custody & Handover/i })).toBeVisible();
+  });
+
   test('full live API browser happy path: Student A lost -> Student B found -> Staff custody & publish -> Student A claim -> Staff request info -> Student A answer -> Staff approve -> 6-digit code -> handover closes both reports, plus rejection path', async ({
     page,
   }) => {
@@ -47,7 +69,7 @@ test.describe('Foundry Cloud & Meadow Browser Acceptance', () => {
     // 1. Student A (Alice) creates lost report
     await page.getByRole('button', { name: /Alice \(Student · Lost Item\)/i }).click();
     await expect(page).toHaveURL(/\/board$/);
-    await expect(page.getByTestId('connection-mode-badge')).toContainText('Live Local API');
+    await expect(page.getByTestId('connection-mode-badge')).toContainText('Connected API');
 
     // Check 360px overflow on /board
     await page.setViewportSize({ width: 360, height: 780 });
@@ -66,7 +88,7 @@ test.describe('Foundry Cloud & Meadow Browser Acceptance', () => {
     await page.getByRole('button', { name: /Next: Review/i }).click();
     await page.getByRole('button', { name: /Submit Report/i }).click();
     await expect(page).toHaveURL(/\/matches\//);
-    await expect(page.getByText(/No Strong Match Candidates Yet/i)).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'No Strong Match Candidates Yet' })).toBeVisible();
 
     // 2. Student B (Bob) creates matching found report
     await page.goto('/auth');

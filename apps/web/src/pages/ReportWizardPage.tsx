@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   AlertCircle,
   ArrowLeft,
@@ -51,19 +51,26 @@ async function verifyMagicBytes(file: File): Promise<boolean> {
 }
 
 export function ReportWizardPage() {
-  const { me, activeMembership, loading: authLoading } = useAuth();
+  const { me, token, demoModeEnabled, activeMembership, loading: authLoading } = useAuth();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const [sampleReport] = useState(
+    () => demoModeEnabled && token === 'demo-alice' && searchParams.get('example') === 'headphones',
+  );
+  const campusId = activeMembership?.campus_id;
 
   const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
   const [locations, setLocations] = useState<CampusLocation[]>([]);
 
   // Step 1: Item details
   const [kind, setKind] = useState<ReportKind>('lost');
-  const [title, setTitle] = useState('');
+  const [title, setTitle] = useState(sampleReport ? 'Black wireless headphones' : '');
   const [category, setCategory] = useState('electronics');
   const [brand, setBrand] = useState('');
   const [colour, setColour] = useState('');
-  const [description, setDescription] = useState('');
+  const [description, setDescription] = useState(
+    sampleReport ? 'Over-ear headphones in a soft case near the library study booths.' : '',
+  );
 
   // Step 2: Location & time interval
   const [locationId, setLocationId] = useState('');
@@ -80,17 +87,23 @@ export function ReportWizardPage() {
   const [submitError, setSubmitError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!activeMembership) return;
+    if (!campusId) return;
+    let cancelled = false;
     foundryApi
-      .getLocations(activeMembership.campus_id)
+      .getLocations(campusId)
       .then((locs) => {
+        if (cancelled) return;
         setLocations(locs);
-        if (locs.length > 0 && !locationId) {
-          setLocationId(locs[0].id);
-        }
+        const library = sampleReport ? locs.find((location) => /^library(?: desk)?$/i.test(location.name)) : undefined;
+        setLocationId((current) =>
+          locs.some((location) => location.id === current) ? current : (library ?? locs[0])?.id ?? '',
+        );
       })
       .catch(() => {});
-  }, [activeMembership, locationId]);
+    return () => {
+      cancelled = true;
+    };
+  }, [campusId, sampleReport]);
 
   useEffect(() => {
     return () => {
@@ -204,6 +217,12 @@ export function ReportWizardPage() {
       title="Report Lost or Found Item"
       subtitle="Photos are optional. Never include serial numbers, IDs, or private contact details in public fields."
     >
+      {sampleReport && (
+        <p className="mb-4 rounded-2xl bg-[#EAF5FF] px-4 py-3 text-sm leading-relaxed text-[#2F4C66]">
+          <strong className="font-bold text-[#174879]">Sample report.</strong> Review the fictional
+          details, then submit the report to see Foundry look for matches.
+        </p>
+      )}
       {/* 4-step progress pills */}
       <div className="mb-6 grid grid-cols-4 gap-2">
         {[

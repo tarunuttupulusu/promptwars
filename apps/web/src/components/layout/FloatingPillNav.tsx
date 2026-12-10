@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { Menu, X } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
@@ -8,9 +8,12 @@ export function FloatingPillNav() {
   const { me, demoModeEnabled, activeMembership } = useAuth();
   const { pathname } = useLocation();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const mobileMenuId = useId();
 
   const isStaff = activeMembership?.role === 'staff' || activeMembership?.role === 'admin';
   const isAdmin = activeMembership?.role === 'admin';
+  const guestStartPath = demoModeEnabled ? '/auth?demo=guided' : '/auth';
+  const startPath = me ? '/board' : guestStartPath;
 
   const navItems = [
     { label: 'Home', to: '/' },
@@ -30,6 +33,7 @@ export function FloatingPillNav() {
         {/* Left brand mark */}
         <Link
           to="/"
+          onClick={() => setMobileOpen(false)}
           className="flex shrink-0 items-center gap-2.5 rounded-full py-0.5 focus-visible:outline-2"
         >
           <FoundryCloverLogo className="h-7 w-7" />
@@ -46,6 +50,7 @@ export function FloatingPillNav() {
               <Link
                 key={item.to}
                 to={item.to}
+                aria-current={active ? 'page' : undefined}
                 className={`rounded-full px-3.5 py-1.5 text-[13px] transition ${
                   active
                     ? 'font-bold text-[#111827]'
@@ -59,7 +64,7 @@ export function FloatingPillNav() {
         </div>
 
         {/* Right actions */}
-        <div className="hidden items-center gap-2 sm:flex">
+        <div className="hidden items-center gap-2 lg:flex">
           {demoModeEnabled && (
             <span className="rounded-full bg-[#EBF5FF] px-2.5 py-1 text-[11px] font-semibold text-[#1E40AF]">
               Demo Mode
@@ -72,15 +77,15 @@ export function FloatingPillNav() {
             {me ? me.display_name : 'Login'}
           </Link>
           <Link
-            to={me ? '/board' : '/auth'}
+            to={startPath}
             className="cta-pill-dark px-5 py-2 text-[13px] font-semibold"
           >
             Get started
           </Link>
         </div>
 
-        {/* Mobile menu button */}
-        <div className="flex items-center gap-2 sm:hidden">
+        {/* Compact navigation on mobile and tablet */}
+        <div className="flex items-center gap-2 lg:hidden">
           {demoModeEnabled && (
             <span className="rounded-full bg-[#E8F4FF] px-2.5 py-1 text-[10px] font-semibold text-[#1E40AF]">
               Demo
@@ -91,46 +96,50 @@ export function FloatingPillNav() {
             onClick={() => setMobileOpen((v) => !v)}
             aria-label={mobileOpen ? 'Close navigation menu' : 'Open navigation menu'}
             aria-expanded={mobileOpen}
-            className="rounded-full p-2 text-[#111827] hover:bg-slate-100"
+            aria-controls={mobileMenuId}
+            className="-my-1 inline-flex h-11 w-11 items-center justify-center rounded-full text-[#111827] hover:bg-slate-100"
           >
             {mobileOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
           </button>
         </div>
       </nav>
 
-      {/* Mobile collapsible drawer */}
-      {mobileOpen && (
-        <div className="cloud-card mt-2 p-4 sm:hidden">
-          <div className="flex flex-col gap-1">
-            {navItems.map((item) => (
-              <Link
-                key={item.to}
-                to={item.to}
-                onClick={() => setMobileOpen(false)}
-                className="rounded-2xl px-3.5 py-2.5 text-sm font-semibold text-[#111827] hover:bg-[#F5FAFF]"
-              >
-                {item.label}
-              </Link>
-            ))}
-          </div>
-          <div className="mt-3 flex flex-col gap-2 border-t border-slate-100 pt-3">
+      <nav
+        id={mobileMenuId}
+        aria-label="Compact navigation"
+        className="cloud-card mt-2 p-4 lg:hidden"
+        hidden={!mobileOpen}
+      >
+        <div className="flex flex-col gap-1">
+          {navItems.map((item) => (
             <Link
-              to="/auth"
+              key={item.to}
+              to={item.to}
               onClick={() => setMobileOpen(false)}
-              className="rounded-full border border-slate-200 px-4 py-2 text-center text-sm font-semibold text-[#111827]"
+              aria-current={pathname === item.to ? 'page' : undefined}
+              className="rounded-2xl px-3.5 py-2.5 text-sm font-semibold text-[#111827] hover:bg-[#F5FAFF]"
             >
-              {me ? `Signed in: ${me.display_name}` : 'Login / Demo Switcher'}
+              {item.label}
             </Link>
-            <Link
-              to={me ? '/board' : '/auth'}
-              onClick={() => setMobileOpen(false)}
-              className="cta-pill-dark px-4 py-2.5 text-center text-sm font-semibold"
-            >
-              Get started
-            </Link>
-          </div>
+          ))}
         </div>
-      )}
+        <div className="mt-3 flex flex-col gap-2 border-t border-slate-100 pt-3">
+          <Link
+            to="/auth"
+            onClick={() => setMobileOpen(false)}
+            className="rounded-full border border-slate-200 px-4 py-2 text-center text-sm font-semibold text-[#111827]"
+          >
+            {me?.display_name ?? (demoModeEnabled ? 'Login / Demo Switcher' : 'Login')}
+          </Link>
+          <Link
+            to={startPath}
+            onClick={() => setMobileOpen(false)}
+            className="cta-pill-dark px-4 py-2.5 text-center text-sm font-semibold"
+          >
+            Get started
+          </Link>
+        </div>
+      </nav>
     </header>
   );
 }

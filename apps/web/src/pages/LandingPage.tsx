@@ -12,6 +12,7 @@ import {
 import { FloatingPillNav } from '../components/layout/FloatingPillNav';
 import { BrushHeading } from '../components/ui/BrushHeading';
 import { PastelListingCard } from '../components/ui/PastelListingCard';
+import { useAuth } from '../context/AuthContext';
 import { PUBLIC_PREVIEW_LISTINGS } from '../lib/demoStore';
 import { useScrollReveal } from '../lib/useReveal';
 import {
@@ -45,7 +46,7 @@ const GROWTH_STEPS = [
     leftCard: {
       bg: 'from-[#FFF1E6] via-[#FFE2C6] to-[#FFD1A6]',
       label: 'Lost or Found',
-      sub: '60s intake',
+      sub: 'Guided intake',
       emoji: '🎒',
     },
     rightCard: {
@@ -107,6 +108,7 @@ const GROWTH_STEPS = [
 
 export function LandingPage() {
   const navigate = useNavigate();
+  const { demoModeEnabled } = useAuth();
   const growthReveal = useScrollReveal(0.12);
   const gridReveal = useScrollReveal(0.1);
   const envelopeReveal = useScrollReveal(0.15);
@@ -146,21 +148,33 @@ export function LandingPage() {
           </h1>
 
           <p className="hero-stagger-3 mx-auto mt-4 max-w-xl text-sm leading-relaxed text-[#374151] sm:text-[15px]">
-            Unite scattered campus lost-and-found desks into one trusted inventory with evidence-backed
-            matching, hidden ownership clues, and staff-verified pickup codes.
+            Report a lost or found item, see which clues connect it to a match, and work with campus
+            staff to verify ownership and arrange pickup.
           </p>
 
           <div className="hero-stagger-4 mt-7 flex flex-wrap items-center justify-center gap-3">
-            <Link to="/board" className="cta-pill-dark px-7 py-3 text-sm font-semibold">
-              Explore Board
+            <Link
+              to={demoModeEnabled ? '/auth?demo=guided' : '/board'}
+              className="cta-pill-dark inline-flex items-center gap-2 px-7 py-3 text-sm font-semibold"
+            >
+              {demoModeEnabled ? 'Try the demo' : 'Explore Board'}
+              {demoModeEnabled && <ArrowRight aria-hidden="true" className="h-4 w-4" />}
             </Link>
             <Link
-              to="/report/new"
+              to={demoModeEnabled ? '/board' : '/report/new'}
               className="rounded-full border border-white/90 bg-white/90 px-6 py-3 text-sm font-semibold text-[#111827] shadow-sm backdrop-blur-sm transition hover:-translate-y-0.5 hover:bg-white"
+            >
+              {demoModeEnabled ? 'Explore Board' : 'Report Item'}
+            </Link>
+          </div>
+          {demoModeEnabled && (
+            <Link
+              to="/report/new"
+              className="mt-2 inline-flex rounded-sm px-2 py-1.5 text-sm font-semibold text-[#1E3A8A] underline-offset-4 hover:underline"
             >
               Report Item
             </Link>
-          </div>
+          )}
 
           <div className="hero-stagger-art mt-7">
             <HeroCampusIllustration />
@@ -221,31 +235,24 @@ export function LandingPage() {
             safely
           </blockquote>
 
-          {/* Bottom stat strip + 3D Boy with Paper Airplane matching ref_02 & ref_03 */}
+          {/* Matching and custody details around the editorial illustration */}
           <div className="mt-12 grid grid-cols-1 items-end gap-8 md:grid-cols-[1fr_auto_1fr]">
-            {/* Left stat blocks */}
-            <div className="space-y-6">
-              <div className="flex items-start gap-6">
-                <div className="min-w-[4.5rem]">
-                  <p className="text-3xl font-extrabold tracking-tight text-[#111827]">2x</p>
-                  <p className="text-[11px] font-medium text-[#6B7280]">Faster Match</p>
-                </div>
-                <p className="text-xs leading-relaxed text-[#4B5563]">
-                  Deterministic baseline matching + optional AI extraction surfaces likely candidates
-                  without external keys.
-                </p>
+            <dl className="space-y-5">
+              <div>
+                <dt className="text-base font-extrabold tracking-tight text-[#111827]">Matching clues</dt>
+                <dd className="mt-1 text-sm leading-relaxed text-[#4B5563]">
+                  See how item details, campus area, and timing support a match, and which clues are
+                  missing or conflict.
+                </dd>
               </div>
-              <div className="flex items-start gap-6">
-                <div className="min-w-[4.5rem]">
-                  <p className="text-3xl font-extrabold tracking-tight text-[#111827]">100%</p>
-                  <p className="text-[11px] font-medium text-[#6B7280]">Staff Custody</p>
-                </div>
-                <p className="text-xs leading-relaxed text-[#4B5563]">
-                  No algorithmic auto-approval — every return requires staff review and a 6-digit
-                  pickup code.
-                </p>
+              <div>
+                <dt className="text-base font-extrabold tracking-tight text-[#111827]">Staff handover</dt>
+                <dd className="mt-1 text-sm leading-relaxed text-[#4B5563]">
+                  Campus staff log where they hold the item, review private ownership clues, and
+                  verify a pickup code before recording the return.
+                </dd>
               </div>
-            </div>
+            </dl>
 
             {/* Center 3D Boy with Sunglasses & Paper Airplane */}
             <div className="flex justify-center">

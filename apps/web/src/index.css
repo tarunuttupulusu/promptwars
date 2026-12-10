@@ -302,7 +302,12 @@ body {
   .animate-cloud-slow,
   .animate-cloud-delayed,
   .animate-plush-float,
-  .animate-marquee {
+  .animate-marquee,
+  .hero-stagger-1,
+  .hero-stagger-2,
+  .hero-stagger-3,
+  .hero-stagger-4,
+  .hero-stagger-art {
     animation: none !important;
     transform: none !important;
   }

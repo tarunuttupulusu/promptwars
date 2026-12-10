@@ -23,7 +23,7 @@ interface WorkspaceShellProps {
 }
 
 export function WorkspaceShell({ title, subtitle, children }: WorkspaceShellProps) {
-  const { me, activeMembership, connectionMode, signOut } = useAuth();
+  const { me, activeMembership, connectionMode, demoModeEnabled, signOut } = useAuth();
   const navigate = useNavigate();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
@@ -89,10 +89,10 @@ export function WorkspaceShell({ title, subtitle, children }: WorkspaceShellProp
             >
               <Sparkles className="h-3 w-3 shrink-0" />
               <span className="hidden sm:inline">
-                {connectionMode === 'live_api' ? 'Live Local API' : 'Offline Browser Demo Fallback'}
+                {connectionMode === 'live_api' ? 'Connected API' : 'Offline browser demo'}
               </span>
               <span className="sm:hidden">
-                {connectionMode === 'live_api' ? 'Live API' : 'Demo'}
+                {connectionMode === 'live_api' ? 'API' : 'Demo'}
               </span>
             </span>
 
@@ -206,11 +206,21 @@ export function WorkspaceShell({ title, subtitle, children }: WorkspaceShellProp
 
         {/* Main Content */}
         <main id="workspace-main" className="min-w-0 flex-1">
-          <div className="mb-6">
-            <h1 className="text-2xl font-extrabold tracking-tight text-[#111827] sm:text-3xl">
-              {title}
-            </h1>
-            {subtitle && <p className="mt-1.5 text-sm text-[#4B5563]">{subtitle}</p>}
+          <div className="mb-6 flex flex-wrap items-start justify-between gap-x-5 gap-y-3">
+            <div className="min-w-0">
+              <h1 className="text-2xl font-extrabold tracking-tight text-[#111827] sm:text-3xl">
+                {title}
+              </h1>
+              {subtitle && <p className="mt-1.5 text-sm text-[#4B5563]">{subtitle}</p>}
+            </div>
+            {demoModeEnabled && me?.is_demo && (
+              <Link
+                to="/auth?demo=guided"
+                className="inline-flex min-h-9 items-center rounded-full border border-[#C9DFF0] bg-white px-3.5 text-xs font-bold text-[#174879] transition hover:bg-[#EAF5FF]"
+              >
+                Demo guide
+              </Link>
+            )}
           </div>
           {children}
         </main>

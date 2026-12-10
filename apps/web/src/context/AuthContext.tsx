@@ -27,7 +27,9 @@ interface AuthContextValue {
   connectionMode: BackendConnectionMode;
   demoModeEnabled: boolean;
   supabaseConfigured: boolean;
+  googleOAuthEnabled: boolean | null;
   switchDemoPersona: (token: string) => Promise<void>;
+  signInWithGoogle: () => Promise<void>;
   signInWithSupabase: (email: string, password: string) => Promise<void>;
   signUpWithSupabase: (email: string, password: string, displayName: string) => Promise<string>;
   resetPasswordWithSupabase: (email: string) => Promise<string>;
@@ -45,11 +47,32 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [me, setMe] = useState<MeResponse | null>(null);
   const [loading, setLoading] = useState<boolean>(Boolean(token));
   const [error, setError] = useState<string | null>(null);
+  const [googleOAuthEnabled, setGoogleOAuthEnabled] = useState<boolean | null>(null);
   const [connectionMode, setConnectionMode] = useState<BackendConnectionMode>(() =>
     getConnectionMode(),
   );
 
   useEffect(() => subscribeConnectionMode(setConnectionMode), []);
+
+  useEffect(() => {
+    if (!SUPABASE_URL || !SUPABASE_KEY || typeof fetch === 'undefined') return;
+    let cancelled = false;
+    fetch(`${SUPABASE_URL.replace(/\/$/, '')}/auth/v1/settings`, {
+      headers: { apikey: SUPABASE_KEY },
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!cancelled && data && data.external) {
+          setGoogleOAuthEnabled(Boolean(data.external.google));
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setGoogleOAuthEnabled(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     if (!supabaseClient) return;
@@ -65,13 +88,23 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     });
     const {
       data: { subscription },
-    } = supabaseClient.auth.onAuthStateChange((_event, session) => {
+    } = supabaseClient.auth.onAuthStateChange((event, session) => {
       if (session?.access_token) {
         if (typeof window !== 'undefined') {
           window.sessionStorage.setItem(TOKEN_STORAGE_KEY, session.access_token);
         }
         setApiToken(session.access_token);
         setToken(session.access_token);
+      } else if (event === 'SIGNED_OUT') {
+        if (typeof window !== 'undefined') {
+          const current = window.sessionStorage.getItem(TOKEN_STORAGE_KEY);
+          if (current && !current.startsWith('demo-')) {
+            window.sessionStorage.removeItem(TOKEN_STORAGE_KEY);
+          }
+        }
+        setApiToken(null);
+        setToken(null);
+        setMe(null);
       }
     });
     return () => subscription.unsubscribe();
@@ -110,6 +143,24 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
     setApiToken(nextToken);
     setToken(nextToken);
+  }, []);
+
+  const signInWithGoogle = useCallback(async () => {
+    if (!supabaseClient) {
+      throw new Error('Supabase Auth credentials are not configured. Set VITE_SUPABASE_URL and VITE_SUPABASE_PUBLISHABLE_KEY.');
+    }
+    const redirectTo =
+      typeof window !== 'undefined' ? `${window.location.origin}/auth` : undefined;
+    const { error: authErr } = await supabaseClient.auth.signInWithOAuth({
+      provider: 'google',
+      options: {
+        redirectTo,
+        queryParams: { access_type: 'offline', prompt: 'select_account' },
+      },
+    });
+    if (authErr) {
+      throw new Error(authErr.message);
+    }
   }, []);
 
   const signInWithSupabase = useCallback(async (email: string, password: string) => {
@@ -182,7 +233,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       connectionMode,
       demoModeEnabled: DEMO_MODE_CONFIGURED,
       supabaseConfigured: Boolean(supabaseClient),
+      googleOAuthEnabled,
       switchDemoPersona,
+      signInWithGoogle,
       signInWithSupabase,
       signUpWithSupabase,
       resetPasswordWithSupabase,
@@ -196,7 +249,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       loading,
       error,
       connectionMode,
+      googleOAuthEnabled,
       switchDemoPersona,
+      signInWithGoogle,
       signInWithSupabase,
       signUpWithSupabase,
       resetPasswordWithSupabase,
