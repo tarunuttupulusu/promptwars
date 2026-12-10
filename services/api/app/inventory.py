@@ -2,10 +2,11 @@ import json
 import re
 from datetime import datetime
 
+from .intelligence import canonical_colour, canonical_token, extract_features
 from .schemas import ReportOut
 from .store import conflict, denied, encode, instant, invalid, missing, now, paginate, uid
 
-ENGINE = "baseline-v1"
+ENGINE = "intelligent-v2"
 MIN_MATCH_POINTS = 55
 PUBLICATION = "pending"
 TOKEN = re.compile(r"[^\W_]{2,}", re.UNICODE)
@@ -43,29 +44,50 @@ def listing_out(row):
     }
 
 
-def score_pair(lost, found):
-    def tokens(row):
+def score_pair(lost, found, lost_loc=None, found_loc=None):
+    def raw_tokens(row):
         text = " ".join(row[field] or "" for field in ("title", "description", "brand", "model", "colour"))
         return set(TOKEN.findall(safe_text(text).casefold())) - STOP_WORDS - {"redacted"}
 
-    first, second = tokens(lost), tokens(found)
-    overlap = len(first & second)
+    def semantic_tokens(row):
+        return {canonical_token(t) for t in raw_tokens(row)}
+
+    first_raw, second_raw = raw_tokens(lost), raw_tokens(found)
+    first_sem, second_sem = semantic_tokens(lost), semantic_tokens(found)
+    exact_overlap = len(first_raw & second_raw)
+    sem_overlap = len(first_sem & second_sem)
+    union_sem = first_sem | second_sem
+
     points, supporting, conflicting, absent = 0, [], [], []
     if lost["category"].casefold() == found["category"].casefold():
-        points += 35
-        supporting.append("Same category")
+        points += 30
+        supporting.append("Same item category")
     else:
-        conflicting.append("Different categories")
-    if overlap:
-        points += round(35 * overlap / len(first | second))
-        supporting.append("Overlapping item descriptions")
+        conflicting.append("Different item categories")
+
+    if sem_overlap:
+        points += round(40 * sem_overlap / max(len(union_sem), 1))
+        if exact_overlap:
+            supporting.append("Overlapping item descriptions and terms")
+        else:
+            supporting.append("Semantically related item terms")
     else:
         conflicting.append("No shared descriptive terms")
+
     if lost["event_location_id"] == found["event_location_id"]:
         points += 20
-        supporting.append("Same reported location")
+        supporting.append("Same reported campus location")
+    elif lost_loc and found_loc:
+        l_aliases = {lost_loc["name"].casefold(), *(a.casefold() for a in json.loads(lost_loc["aliases"] or "[]"))}
+        f_aliases = {found_loc["name"].casefold(), *(a.casefold() for a in json.loads(found_loc["aliases"] or "[]"))}
+        if l_aliases & f_aliases:
+            points += 12
+            supporting.append("Matching campus zone alias")
+        else:
+            conflicting.append("Different reported locations")
     else:
         conflicting.append("Different reported locations")
+
     start_lost, end_lost, start_found, end_found = (
         datetime.fromisoformat(row[field])
         for row in (lost, found) for field in ("event_start", "event_end")
@@ -73,19 +95,45 @@ def score_pair(lost, found):
     gap = max((start_found - end_lost).total_seconds(), (start_lost - end_found).total_seconds(), 0)
     if gap <= 86400:
         points += 10
-        supporting.append("Reported times within one day")
+        supporting.append("Reported times within 24 hours")
     elif gap <= 7 * 86400:
-        points += 5
+        points += 6
         supporting.append("Reported times within one week")
     else:
         conflicting.append("Reported times more than a week apart")
-    for field in ("brand", "model", "colour"):
+
+    # Structured attribute agreement & contradiction check (colour aliases + brand + model)
+    l_col, r_col = canonical_colour(lost["colour"]), canonical_colour(found["colour"])
+    if l_col and r_col:
+        if l_col == r_col:
+            points += 6
+            supporting.append(f"Matching colour ({l_col})")
+        else:
+            points -= 10
+            conflicting.append("Different reported colour")
+    elif not l_col or not r_col:
+        absent.append("Colour missing on one or both reports")
+
+    for field in ("brand", "model"):
         left, right = lost[field], found[field]
-        if left and right and left.casefold() != right.casefold():
-            conflicting.append(f"Different reported {field}")
-    if not found["brand"] or not lost["brand"]:
-        absent.append("Brand information on one or both reports")
-    return points, {"supporting": supporting, "conflicting": conflicting, "missing": absent}, overlap
+        if left and right:
+            if left.casefold() == right.casefold():
+                points += 6
+                supporting.append(f"Matching {field}")
+            else:
+                points -= 8
+                conflicting.append(f"Different reported {field}")
+        else:
+            absent.append(f"{field.capitalize()} information on one or both reports")
+
+    points = max(0, min(100, points))
+    coverage = "strong" if len(supporting) >= 4 else "partial" if len(supporting) >= 2 else "weak"
+    return points, {
+        "supporting": supporting,
+        "conflicting": conflicting,
+        "missing": absent,
+        "evidence_coverage": coverage,
+    }, sem_overlap
 
 
 class Inventory:
@@ -102,7 +150,9 @@ class Inventory:
                      f'{reason}:{report["id"]}:{report["row_version"]}')
 
     def pair(self, lost, found, *, forced=False):
-        score, evidence, overlap = score_pair(lost, found)
+        lost_loc = self.d.one("SELECT name,aliases FROM locations WHERE id=?", (lost["event_location_id"],))
+        found_loc = self.d.one("SELECT name,aliases FROM locations WHERE id=?", (found["event_location_id"],))
+        score, evidence, overlap = score_pair(lost, found, lost_loc=lost_loc, found_loc=found_loc)
         qualifies = (
             score >= MIN_MATCH_POINTS and overlap > 0 and
             lost["category"].casefold() == found["category"].casefold()
@@ -217,10 +267,32 @@ class Inventory:
                   :event_start,:event_end,:event_location_id,:submitted_at,:submitted_at)""", row,
         )
         report = self.d.report(row["id"], owner=True)
+        self.extract_and_store_features(report)
         self.project(report)
         self.rematch(report)
         self.queue(report, "report.created")
-        return report_out(report)
+        return report_out(self.d.report(row["id"], owner=True))
+
+    def extract_and_store_features(self, report):
+        attrs, prov, norm_text = extract_features(
+            safe_text(report["title"]),
+            safe_text(report["description"]),
+            safe_text(report["category"]),
+            safe_text(report["brand"]) if report["brand"] else None,
+            safe_text(report["model"]) if report["model"] else None,
+            safe_text(report["colour"]) if report["colour"] else None,
+        )
+        self.save_features(
+            report["id"],
+            report["row_version"],
+            norm_text,
+            attrs,
+            provenance=prov,
+            extraction_model="intelligent-nlp-v2",
+            embedding_model="canonical-synonym-v2",
+            feature_version="v2",
+        )
+        self.d.put("UPDATE reports SET processing_state='succeeded' WHERE id=?", (report["id"],))
 
     def mine(self, campus_id, limit, cursor):
         campus = self.d.campus(campus_id)["campus_id"]
@@ -250,10 +322,11 @@ class Inventory:
                row_version=row_version+1,processing_state='queued',updated_at=:updated_at WHERE id=:id""", row,
         )
         report = self.d.report(report_id, owner=True)
+        self.extract_and_store_features(report)
         self.project(report)
         self.rematch(report)
         self.queue(report, "report.edited")
-        return report_out(report)
+        return report_out(self.d.report(report_id, owner=True))
 
     def cancel(self, report_id, data):
         report = self.d.report(report_id, owner=True)
@@ -363,7 +436,7 @@ class Inventory:
             "engine": ENGINE,
             "is_simulated_engine": self.d.store.demo,
             "status_message": (
-                "Baseline matching surfaced ranked candidates using safe item attributes."
+                "Intelligent matching ranked candidates using canonical traits, synonyms, location aliases, and time windows."
                 if rows
                 else "No strong match candidates yet. Your report stays open for future matches."
             ),

@@ -314,3 +314,18 @@ def test_vercel_https_cors_and_supabase_jwt_verification(tmp_path, monkeypatch):
             headers={"Authorization": f"Bearer {token}"},
         ).status_code == 401
 
+    # When FOUNDRY_AUTO_APPROVE_DEFAULT_CAMPUS=true, verified users get active student access (never admin/staff)
+    confirmed_flag["value"] = "2026-12-10T00:00:00Z"
+    monkeypatch.setenv("FOUNDRY_AUTO_APPROVE_DEFAULT_CAMPUS", "true")
+    auto_app = create_app(demo=False, environment="production", data_dir=tmp_path / "prod-auto")
+    with TestClient(auto_app) as auto_client:
+        with auto_client.app.state.store.connection(write=True) as db:
+            db.execute("INSERT INTO campuses(id, name) VALUES (?, ?)", (campus_id, "Prod Campus"))
+        auto_me = auto_client.get("/api/v1/me", headers={"Authorization": f"Bearer {make_jwt(role_claim='admin')}"})
+        assert auto_me.status_code == 200
+        body = auto_me.json()
+        assert body["memberships"][0]["role"] == "student"
+        assert body["memberships"][0]["state"] == "active"
+        assert body["capabilities"]["can_report"] is True
+        assert body["capabilities"]["admin"] is False
+

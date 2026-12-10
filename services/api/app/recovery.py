@@ -1,8 +1,10 @@
 import hashlib
 import hmac
+import json
 import secrets
 from datetime import UTC, datetime, timedelta
 
+from .intelligence import suggest_verification_questions
 from .inventory import Inventory, safe_text
 from .schemas import ClaimOut
 from .store import DomainError, conflict, denied, instant, missing, now, paginate, uid
@@ -277,6 +279,19 @@ class Recovery:
         self.d.audit(claim["campus_id"], f"claim.{state}", "claim", claim["id"])
         self.claim_event(result, f"claim.{state}", title, message)
         return claim_out(result)
+
+    def suggested_questions(self, claim_id):
+        claim = self.d.claim(claim_id, staff=True)
+        found = self.d.one("SELECT category,brand,colour,model FROM reports WHERE id=?", (claim["found_report_id"],))
+        match = self.d.one("SELECT evidence FROM matches WHERE id=?", (claim["match_id"],))
+        evidence = json.loads(match["evidence"]) if match and match["evidence"] else {}
+        attrs = {k: found[k] for k in ("brand", "colour", "model") if found and found[k]}
+        questions = suggest_verification_questions(
+            found["category"] if found else "other",
+            attrs,
+            evidence.get("missing") or [],
+        )
+        return {"claim_id": claim["id"], "questions": questions, "source": "intelligent-assistant-v2"}
 
     def open_pair(self, claim):
         lost = self.d.one("SELECT * FROM reports WHERE id=?", (claim["lost_report_id"],))

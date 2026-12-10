@@ -568,3 +568,44 @@ def test_t19_claim_withdraw_releases_reservation_and_admin_health(client):
     assert "jobs" in health.json()
     # Student cannot access admin health
     assert client.get("/api/v1/admin/health", headers=auth_headers("alice")).status_code == 403
+
+
+def test_intelligent_synonym_matching_features_and_suggested_questions(client):
+    # Synonym + colour-alias match: "Charcoal earbuds" matches seeded "Black wireless headphones"
+    lost = create_report_via_api(
+        client,
+        "alice",
+        kind="lost",
+        title="Charcoal wireless earbuds",
+        description="Misplaced wireless audio set inside a small pouch.",
+        category="electronics",
+        colour="Charcoal",
+    )
+    assert lost["processing_state"] == "succeeded"
+
+    matches = client.get(f"/api/v1/reports/{lost['id']}/matches", headers=auth_headers("alice")).json()
+    assert matches["engine"] == "intelligent-v2"
+    assert any(m["listing_id"] == demo_id("report/demo-headphones") for m in matches["results"])
+    top = next(m for m in matches["results"] if m["listing_id"] == demo_id("report/demo-headphones"))
+    assert top["evidence_coverage"] in ("partial", "strong")
+
+    # Extracted features stored safely in report_features
+    with client.app.state.store.connection() as db:
+        row = db.execute(
+            "SELECT extraction_model, attributes FROM report_features WHERE report_id=? AND embedding_model='canonical-synonym-v2'",
+            (lost["id"],),
+        ).fetchone()
+        assert row is not None
+        assert row["extraction_model"] == "intelligent-nlp-v2"
+
+    # Submit claim and verify staff suggested questions endpoint (student denied, staff allowed)
+    claim = client.post(
+        "/api/v1/claims",
+        json={"lost_report_id": lost["id"], "found_report_id": demo_id("report/demo-headphones"), "private_evidence": "Blue sticker"},
+        headers=auth_headers("alice", "intel-claim"),
+    ).json()
+    assert client.get(f"/api/v1/staff/claims/{claim['id']}/suggested-questions", headers=auth_headers("alice")).status_code == 403
+    sq = client.get(f"/api/v1/staff/claims/{claim['id']}/suggested-questions", headers=auth_headers("sam"))
+    assert sq.status_code == 200
+    assert 1 <= len(sq.json()["questions"]) <= 3
+    assert sq.json()["source"] == "intelligent-assistant-v2"

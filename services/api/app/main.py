@@ -55,11 +55,18 @@ def get_actor(request: Request, credentials: Annotated[HTTPAuthorizationCredenti
     if not exists:
         with state.store.connection(write=True) as db:
             db.execute("INSERT OR IGNORE INTO profiles(user_id,display_name) VALUES (?,?)", (actor, display_name))
-            if state.default_campus:
+    if state.default_campus:
+        default_state = "active" if getattr(state, "auto_approve_default", False) else "pending"
+        with state.store.connection(write=True) as db:
+            db.execute(
+                """INSERT OR IGNORE INTO campus_memberships(id,user_id,campus_id,role,state)
+                   SELECT ?,?,id,'student',? FROM campuses WHERE id=? AND active=1""",
+                (uid(), actor, default_state, state.default_campus),
+            )
+            if getattr(state, "auto_approve_default", False):
                 db.execute(
-                    """INSERT OR IGNORE INTO campus_memberships(id,user_id,campus_id,role,state)
-                       SELECT ?,?,id,'student','pending' FROM campuses WHERE id=? AND active=1""",
-                    (uid(), actor, state.default_campus),
+                    "UPDATE campus_memberships SET state='active' WHERE user_id=? AND campus_id=? AND state='pending'",
+                    (actor, state.default_campus),
                 )
     return actor
 
@@ -300,6 +307,11 @@ def queue(request: Request, actor: Actor, paging: Page):
     return read(request, actor, lambda d: Recovery(d).queue(*paging))
 
 
+@API.get("/staff/claims/{claim_id}/suggested-questions")
+def suggested_questions(request: Request, actor: Actor, claim_id: UUID):
+    return read(request, actor, lambda d: Recovery(d).suggested_questions(claim_id))
+
+
 @API.post("/staff/claims/{claim_id}/start-review", response_model=s.ClaimOut, openapi_extra=MUTATION_HEADER)
 def review(request: Request, actor: Actor, claim_id: UUID, payload: s.RequiredVersion):
     return mutate(request, actor, payload, lambda d: Recovery(d).review(claim_id, payload))
@@ -387,6 +399,7 @@ def create_app(*, demo=None, environment=None, data_dir=None):
         directory = Path(selected_directory) if selected_directory else storage_root / ("demo" if demo_enabled else "auth")
         default_campus = os.getenv("FOUNDRY_DEFAULT_CAMPUS_ID")
         application.state.default_campus = str(UUID(default_campus)) if default_campus and not demo_enabled else None
+        application.state.auto_approve_default = flag(os.getenv("FOUNDRY_AUTO_APPROVE_DEFAULT_CAMPUS", "false"))
         if database_url:
             application.state.store = PostgresStore(
                 database_url,
