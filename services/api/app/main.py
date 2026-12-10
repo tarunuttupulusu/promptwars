@@ -42,6 +42,25 @@ def flag(value):
     return value.strip().lower() in ("true", "yes", "1", "on")
 
 
+def _ensure_actor_profile(store, actor: str, display_name: str, default_campus: str | None, auto_approve: bool) -> None:
+    """Create the verified actor's profile and default campus membership if missing."""
+    with store.connection(write=True) as db:
+        db.execute("INSERT OR IGNORE INTO profiles(user_id,display_name) VALUES (?,?)", (actor, display_name))
+        if not default_campus:
+            return
+        default_state = "active" if auto_approve else "pending"
+        db.execute(
+            """INSERT OR IGNORE INTO campus_memberships(id,user_id,campus_id,role,state)
+               SELECT ?,?,id,'student',? FROM campuses WHERE id=? AND active=1""",
+            (uid(), actor, default_state, default_campus),
+        )
+        if auto_approve:
+            db.execute(
+                "UPDATE campus_memberships SET state='active' WHERE user_id=? AND campus_id=? AND state='pending'",
+                (actor, default_campus),
+            )
+
+
 def get_actor(request: Request, credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(AUTH)]):
     if not credentials or credentials.scheme.lower() != "bearer" or len(credentials.credentials) > 8192:
         raise unauthorized()
@@ -50,24 +69,13 @@ def get_actor(request: Request, credentials: Annotated[HTTPAuthorizationCredenti
         return demo_actor(credentials.credentials)
     actor, profile_meta = state.auth.verify_with_profile(credentials.credentials)
     display_name = profile_meta.get("display_name") or "Campus member"
-    with state.store.connection() as db:
-        exists = db.execute("SELECT 1 FROM profiles WHERE user_id=?", (actor,)).fetchone()
-    if not exists:
-        with state.store.connection(write=True) as db:
-            db.execute("INSERT OR IGNORE INTO profiles(user_id,display_name) VALUES (?,?)", (actor, display_name))
-    if state.default_campus:
-        default_state = "active" if getattr(state, "auto_approve_default", False) else "pending"
-        with state.store.connection(write=True) as db:
-            db.execute(
-                """INSERT OR IGNORE INTO campus_memberships(id,user_id,campus_id,role,state)
-                   SELECT ?,?,id,'student',? FROM campuses WHERE id=? AND active=1""",
-                (uid(), actor, default_state, state.default_campus),
-            )
-            if getattr(state, "auto_approve_default", False):
-                db.execute(
-                    "UPDATE campus_memberships SET state='active' WHERE user_id=? AND campus_id=? AND state='pending'",
-                    (actor, state.default_campus),
-                )
+    _ensure_actor_profile(
+        state.store,
+        actor,
+        display_name,
+        state.default_campus,
+        getattr(state, "auto_approve_default", False),
+    )
     return actor
 
 
@@ -409,7 +417,12 @@ def create_app(*, demo=None, environment=None, data_dir=None):
             )
         else:
             application.state.store = Store(directory, demo=demo_enabled)
-        yield
+        try:
+            yield
+        finally:
+            close = getattr(application.state.store, "close", None)
+            if callable(close):
+                close()
 
     application = FastAPI(title="Foundry API", version="1.0.0", lifespan=lifespan, responses=ERRORS,
                           docs_url=None if env == "production" else "/docs",

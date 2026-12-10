@@ -250,4 +250,13 @@ describe('Foundry Cloud & Meadow UI & Recovery Workflows', () => {
       }),
     ).toThrow(/last active campus administrator/i);
   }, 15_000);
+
+  it('forwards OAuth callback errors from landing route and displays them on AuthPage', async () => {
+    window.history.replaceState({}, '', '/?error=access_denied&error_description=Google+sign-in+cancelled');
+    renderAt('/?error=access_denied&error_description=Google+sign-in+cancelled');
+
+    const alert = await screen.findByRole('alert', {}, { timeout: 5000 });
+    expect(alert).toHaveTextContent(/Google sign-in cancelled/i);
+    window.history.replaceState({}, '', '/');
+  }, 10_000);
 });

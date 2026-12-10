@@ -1,4 +1,6 @@
 import json
+import os
+import queue
 import re
 import sqlite3
 import ssl
@@ -6,7 +8,7 @@ from contextlib import contextmanager
 from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
-from urllib.parse import unquote, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 from uuid import UUID
 
 import httpx
@@ -168,6 +170,8 @@ class PgConnection:
 
 
 class PostgresStore:
+    """Thread-safe PostgreSQL & Supabase Storage store compatible with Foundry domain services."""
+
     db_kind = "postgres"
 
     def __init__(
@@ -177,6 +181,7 @@ class PostgresStore:
         *,
         supabase_url: str = "",
         supabase_secret_key: str = "",
+        pool_size: int = 8,
     ):
         self.demo = False
         self.database_url = database_url
@@ -187,28 +192,43 @@ class PostgresStore:
         self.supabase_url = supabase_url.rstrip("/")
         self.supabase_secret_key = supabase_secret_key
         self._conn_kwargs = self._parse_dsn(database_url)
+        self._pool: queue.LifoQueue = queue.LifoQueue(maxsize=max(1, pool_size))
+        self._http = httpx.Client(timeout=15)
 
     @staticmethod
-    def _parse_dsn(dsn: str) -> dict:
+    def _build_ssl_context(query: dict[str, list[str]]) -> ssl.SSLContext | None:
+        sslmode = (query.get("sslmode", [""])[0] or "").strip().lower()
+        if sslmode == "disable":
+            return None
+        ca_cert = (query.get("sslrootcert", [""])[0] or os.getenv("SUPABASE_DB_CA_CERT", "")).strip()
+        ssl_ctx = ssl.create_default_context(cafile=ca_cert) if ca_cert else ssl.create_default_context()
+        noverify = (
+            sslmode == "no-verify"
+            or os.getenv("DATABASE_SSL_NOVERIFY", "").strip().lower() in ("true", "1", "yes", "on")
+        )
+        if noverify and not ca_cert:
+            # Explicit opt-in for managed session poolers presenting an unbundled root CA.
+            ssl_ctx.check_hostname = False
+            ssl_ctx.verify_mode = ssl.CERT_NONE
+        return ssl_ctx
+
+    @classmethod
+    def _parse_dsn(cls, dsn: str) -> dict:
         parsed = urlsplit(dsn)
         if parsed.scheme not in ("postgresql", "postgres") or not parsed.hostname:
             raise RuntimeError("DATABASE_URL must be a valid postgresql:// URI.")
-        ssl_ctx = ssl.create_default_context()
-        # Supavisor pooler presents Supabase's own root CA; allow TLS verification fallback when needed
-        ssl_ctx.check_hostname = False
-        ssl_ctx.verify_mode = ssl.CERT_NONE
+        query = parse_qs(parsed.query)
         return {
             "user": unquote(parsed.username or "postgres"),
             "password": unquote(parsed.password or ""),
             "host": parsed.hostname,
             "port": parsed.port or 5432,
             "database": (parsed.path or "/postgres").lstrip("/") or "postgres",
-            "ssl_context": ssl_ctx,
+            "ssl_context": cls._build_ssl_context(query),
             "timeout": 12,
         }
 
-    @contextmanager
-    def connection(self, write=False):
+    def _open_raw(self):
         try:
             raw = pg8000.dbapi.connect(**self._conn_kwargs)
         except Exception as exc:
@@ -220,21 +240,80 @@ class PostgresStore:
             raw.commit()
         finally:
             cur.close()
+        return raw
+
+    def _acquire_raw(self):
+        while True:
+            try:
+                raw = self._pool.get_nowait()
+            except queue.Empty:
+                return self._open_raw()
+            try:
+                raw.rollback()
+                return raw
+            except Exception:
+                try:
+                    raw.close()
+                except Exception:
+                    pass
+
+    def _release_raw(self, raw, *, broken: bool = False) -> None:
+        if broken:
+            try:
+                raw.close()
+            except Exception:
+                pass
+            return
+        try:
+            self._pool.put_nowait(raw)
+        except queue.Full:
+            try:
+                raw.close()
+            except Exception:
+                pass
+
+    def close(self) -> None:
+        """Drain pooled DB connections and close the shared HTTP client."""
+        while True:
+            try:
+                raw = self._pool.get_nowait()
+            except queue.Empty:
+                break
+            try:
+                raw.close()
+            except Exception:
+                pass
+        self._http.close()
+
+    @contextmanager
+    def connection(self, write=False):
+        raw = self._acquire_raw()
         wrapper = PgConnection(raw)
+        broken = False
         try:
             yield wrapper
             raw.commit()
+        except sqlite3.OperationalError:
+            broken = True
+            try:
+                raw.rollback()
+            except Exception:
+                pass
+            raise
         except BaseException:
-            raw.rollback()
+            try:
+                raw.rollback()
+            except Exception:
+                broken = True
             raise
         finally:
-            raw.close()
+            self._release_raw(raw, broken=broken)
 
     def upload_storage(self, bucket: str, object_key: str, content: bytes, mime: str) -> bool:
         if not self.supabase_url or not self.supabase_secret_key:
             return False
         url = f"{self.supabase_url}/storage/v1/object/{bucket}/{object_key}"
-        resp = httpx.post(
+        resp = self._http.post(
             url,
             content=content,
             headers={
@@ -243,7 +322,6 @@ class PostgresStore:
                 "Content-Type": mime,
                 "x-upsert": "true",
             },
-            timeout=15,
         )
         return resp.status_code in (200, 201)
 
@@ -251,13 +329,12 @@ class PostgresStore:
         if not self.supabase_url or not self.supabase_secret_key:
             return None
         url = f"{self.supabase_url}/storage/v1/object/{bucket}/{object_key}"
-        resp = httpx.get(
+        resp = self._http.get(
             url,
             headers={
                 "apikey": self.supabase_secret_key,
                 "Authorization": f"Bearer {self.supabase_secret_key}",
             },
-            timeout=15,
         )
         if resp.status_code == 200:
             return resp.content

@@ -16,7 +16,59 @@ export const DEMO_MODE_CONFIGURED =
 const TOKEN_STORAGE_KEY = 'foundry_session_token';
 
 const supabaseClient =
-  SUPABASE_URL && SUPABASE_KEY ? createClient(SUPABASE_URL, SUPABASE_KEY) : null;
+  SUPABASE_URL && SUPABASE_KEY
+    ? createClient(SUPABASE_URL, SUPABASE_KEY, {
+        auth: {
+          autoRefreshToken: true,
+          persistSession: true,
+          detectSessionInUrl: true,
+          flowType: 'pkce',
+        },
+      })
+    : null;
+
+function readOAuthParams(): { code: string | null; oauthError: string | null; hasTokenHash: boolean } {
+  if (typeof window === 'undefined') {
+    return { code: null, oauthError: null, hasTokenHash: false };
+  }
+  const searchParams = new URLSearchParams(window.location.search);
+  const hashRaw = window.location.hash.startsWith('#') ? window.location.hash.slice(1) : window.location.hash;
+  const hashParams = new URLSearchParams(hashRaw);
+  const oauthError =
+    searchParams.get('error_description') ||
+    hashParams.get('error_description') ||
+    searchParams.get('error') ||
+    hashParams.get('error');
+  const code = searchParams.get('code');
+  const hasTokenHash = hashParams.has('access_token');
+  return { code, oauthError, hasTokenHash };
+}
+
+function stripOAuthCallbackParams(): void {
+  if (typeof window === 'undefined') return;
+  const url = new URL(window.location.href);
+  let changed = false;
+  for (const key of ['code', 'state', 'error', 'error_code', 'error_description']) {
+    if (url.searchParams.has(key)) {
+      url.searchParams.delete(key);
+      changed = true;
+    }
+  }
+  const hashRaw = url.hash.startsWith('#') ? url.hash.slice(1) : url.hash;
+  if (hashRaw) {
+    const hp = new URLSearchParams(hashRaw);
+    for (const key of ['access_token', 'refresh_token', 'expires_at', 'expires_in', 'token_type', 'provider_token', 'error', 'error_code', 'error_description']) {
+      if (hp.has(key)) {
+        hp.delete(key);
+        changed = true;
+      }
+    }
+    url.hash = hp.toString() ? `#${hp.toString()}` : '';
+  }
+  if (changed) {
+    window.history.replaceState({}, document.title, `${url.pathname}${url.search}${url.hash}`);
+  }
+}
 
 interface AuthContextValue {
   token: string | null;
@@ -28,6 +80,7 @@ interface AuthContextValue {
   demoModeEnabled: boolean;
   supabaseConfigured: boolean;
   googleOAuthEnabled: boolean | null;
+  oauthJustCompleted: boolean;
   switchDemoPersona: (token: string) => Promise<void>;
   signInWithGoogle: () => Promise<void>;
   signInWithSupabase: (email: string, password: string) => Promise<void>;
@@ -40,13 +93,19 @@ interface AuthContextValue {
 const AuthContext = createContext<AuthContextValue | null>(null);
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
+  const initialOAuth = useMemo(() => readOAuthParams(), []);
   const [token, setToken] = useState<string | null>(() => {
     if (typeof window === 'undefined') return null;
     return window.sessionStorage.getItem(TOKEN_STORAGE_KEY);
   });
   const [me, setMe] = useState<MeResponse | null>(null);
-  const [loading, setLoading] = useState<boolean>(Boolean(token));
-  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState<boolean>(
+    Boolean(token || initialOAuth.code || initialOAuth.hasTokenHash),
+  );
+  const [error, setError] = useState<string | null>(() => initialOAuth.oauthError);
+  const [oauthJustCompleted, setOauthJustCompleted] = useState<boolean>(
+    () => Boolean(initialOAuth.code || initialOAuth.hasTokenHash),
+  );
   const [googleOAuthEnabled, setGoogleOAuthEnabled] = useState<boolean | null>(null);
   const [connectionMode, setConnectionMode] = useState<BackendConnectionMode>(() =>
     getConnectionMode(),
@@ -76,25 +135,73 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     if (!supabaseClient) return;
-    supabaseClient.auth.getSession().then(({ data }) => {
-      if (data.session?.access_token) {
-        const accessToken = data.session.access_token;
-        if (typeof window !== 'undefined') {
-          window.sessionStorage.setItem(TOKEN_STORAGE_KEY, accessToken);
-        }
-        setApiToken(accessToken);
-        setToken(accessToken);
+    let active = true;
+
+    const applySession = (accessToken: string | null, fromOAuthCallback = false) => {
+      if (!active || !accessToken) return;
+      if (typeof window !== 'undefined') {
+        window.sessionStorage.setItem(TOKEN_STORAGE_KEY, accessToken);
       }
-    });
+      setApiToken(accessToken);
+      setToken(accessToken);
+      setError(null);
+      if (fromOAuthCallback) {
+        setOauthJustCompleted(true);
+      }
+    };
+
+    const finishOAuthCallback = async () => {
+      const { code, oauthError, hasTokenHash } = readOAuthParams();
+      if (oauthError) {
+        if (active) {
+          setError(oauthError);
+          setLoading(false);
+          setOauthJustCompleted(false);
+        }
+        stripOAuthCallbackParams();
+        return;
+      }
+
+      try {
+        const { data, error: sessionErr } = await supabaseClient.auth.getSession();
+        if (sessionErr && active) {
+          setError(sessionErr.message);
+        }
+        if (data.session?.access_token) {
+          applySession(data.session.access_token, Boolean(code || hasTokenHash));
+          if (code || hasTokenHash) {
+            stripOAuthCallbackParams();
+          }
+          return;
+        }
+        if (code) {
+          const { data: exchanged, error: exchangeErr } =
+            await supabaseClient.auth.exchangeCodeForSession(code);
+          if (exchangeErr && active) {
+            setError(exchangeErr.message);
+          } else if (exchanged.session?.access_token) {
+            applySession(exchanged.session.access_token, true);
+          }
+          stripOAuthCallbackParams();
+        }
+      } catch (err) {
+        if (active) {
+          setError(err instanceof Error ? err.message : 'Google sign-in callback could not be completed.');
+        }
+      } finally {
+        if (active && typeof window !== 'undefined' && !window.sessionStorage.getItem(TOKEN_STORAGE_KEY)) {
+          setLoading(false);
+        }
+      }
+    };
+
+    finishOAuthCallback();
+
     const {
       data: { subscription },
     } = supabaseClient.auth.onAuthStateChange((event, session) => {
       if (session?.access_token) {
-        if (typeof window !== 'undefined') {
-          window.sessionStorage.setItem(TOKEN_STORAGE_KEY, session.access_token);
-        }
-        setApiToken(session.access_token);
-        setToken(session.access_token);
+        applySession(session.access_token, event === 'SIGNED_IN' && Boolean(initialOAuth.code || initialOAuth.hasTokenHash));
       } else if (event === 'SIGNED_OUT') {
         if (typeof window !== 'undefined') {
           const current = window.sessionStorage.getItem(TOKEN_STORAGE_KEY);
@@ -105,13 +212,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setApiToken(null);
         setToken(null);
         setMe(null);
+        setLoading(false);
       }
     });
-    return () => subscription.unsubscribe();
+    return () => {
+      active = false;
+      subscription.unsubscribe();
+    };
   }, []);
 
   const refreshMe = useCallback(async () => {
     if (!token) {
+      setApiToken(null);
       setMe(null);
       setLoading(false);
       return;
@@ -123,8 +235,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const profile = await foundryApi.getMe();
       setMe(profile);
     } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to verify session.';
       setMe(null);
-      setError(err instanceof Error ? err.message : 'Unable to verify session.');
+      setError(msg);
+      if (typeof window !== 'undefined' && /authentication required|unauthenticated/i.test(msg)) {
+        window.sessionStorage.removeItem(TOKEN_STORAGE_KEY);
+        setApiToken(null);
+        setToken(null);
+      }
     } finally {
       setLoading(false);
     }
@@ -138,6 +256,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (!DEMO_MODE_CONFIGURED) {
       throw new Error('Demo Mode is disabled in this environment.');
     }
+    setOauthJustCompleted(false);
     if (typeof window !== 'undefined') {
       window.sessionStorage.setItem(TOKEN_STORAGE_KEY, nextToken);
     }
@@ -212,10 +331,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (typeof window !== 'undefined') {
       window.sessionStorage.removeItem(TOKEN_STORAGE_KEY);
     }
-    setApiToken(null);
-    setToken(null);
-    setMe(null);
-    setError(null);
+      setApiToken(null);
+      setToken(null);
+      setMe(null);
+      setError(null);
+      setOauthJustCompleted(false);
   }, []);
 
   const activeMembership = useMemo(
@@ -234,6 +354,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       demoModeEnabled: DEMO_MODE_CONFIGURED,
       supabaseConfigured: Boolean(supabaseClient),
       googleOAuthEnabled,
+      oauthJustCompleted,
       switchDemoPersona,
       signInWithGoogle,
       signInWithSupabase,
@@ -250,6 +371,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       error,
       connectionMode,
       googleOAuthEnabled,
+      oauthJustCompleted,
       switchDemoPersona,
       signInWithGoogle,
       signInWithSupabase,

@@ -47,9 +47,12 @@ export function AuthPage() {
   const {
     me,
     activeMembership,
+    loading: authLoading,
+    error: authError,
     demoModeEnabled,
     supabaseConfigured,
     googleOAuthEnabled,
+    oauthJustCompleted,
     connectionMode,
     switchDemoPersona,
     signInWithGoogle,
@@ -72,12 +75,13 @@ export function AuthPage() {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const displayError = error || authError;
 
   useEffect(() => {
-    if (!guidedDemo && !showAccountView && me && activeMembership) {
+    if (!guidedDemo && !showAccountView && oauthJustCompleted && me && activeMembership) {
       navigate('/board', { replace: true });
     }
-  }, [guidedDemo, showAccountView, me, activeMembership, navigate]);
+  }, [guidedDemo, showAccountView, oauthJustCompleted, me, activeMembership, navigate]);
 
   const handleRequestMembership = async () => {
     setBusy(true);
@@ -315,15 +319,36 @@ export function AuthPage() {
 
             {/* Google Sign-In primary pill button */}
             <div className="mt-6">
+              {authLoading && !me && (
+                <div
+                  role="status"
+                  aria-live="polite"
+                  className="mb-3 flex items-center gap-2 rounded-2xl border border-sky-200 bg-sky-50 px-4 py-2.5 text-xs font-semibold text-sky-900"
+                >
+                  <RefreshCw aria-hidden="true" className="h-3.5 w-3.5 animate-spin" />
+                  Completing campus sign-in…
+                </div>
+              )}
+
               <button
                 type="button"
-                disabled={busy || !supabaseConfigured}
+                disabled={busy || authLoading || !supabaseConfigured}
+                aria-busy={busy || authLoading}
                 onClick={handleGoogleSignIn}
                 className="flex w-full items-center justify-center gap-2.5 rounded-full border border-slate-200 bg-white px-5 py-3 text-sm font-semibold text-[#111827] shadow-sm transition hover:-translate-y-0.5 hover:bg-slate-50 hover:shadow disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <GoogleLogo className="h-4 w-4" />
-                Continue with Google
+                {busy ? 'Redirecting to Google…' : 'Continue with Google'}
               </button>
+
+              {displayError && !guidedDemo && (
+                <div
+                  role="alert"
+                  className="mt-3 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-medium text-rose-800"
+                >
+                  {displayError}
+                </div>
+              )}
 
               {supabaseConfigured && googleOAuthEnabled === false && (
                 <p className="mt-2 rounded-xl bg-amber-50 px-3 py-2 text-[11px] leading-relaxed text-amber-900">
@@ -437,11 +462,6 @@ export function AuthPage() {
                 </div>
               )}
 
-              {error && !guidedDemo && (
-                <div role="alert" className="rounded-2xl bg-rose-50 px-4 py-3 text-xs font-medium text-rose-800">
-                  {error}
-                </div>
-              )}
               {message && (
                 <div role="status" className="rounded-2xl bg-emerald-50 px-4 py-3 text-xs font-medium text-emerald-800">
                   {message}
