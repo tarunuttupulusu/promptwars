@@ -1,0 +1,136 @@
+import { useState } from 'react';
+import { Link, useLocation } from 'react-router-dom';
+import { Menu, X } from 'lucide-react';
+import { useAuth } from '../../context/AuthContext';
+import { FoundryCloverLogo } from '../illustrations/CloudMeadowArt';
+
+export function FloatingPillNav() {
+  const { me, demoModeEnabled, activeMembership } = useAuth();
+  const { pathname } = useLocation();
+  const [mobileOpen, setMobileOpen] = useState(false);
+
+  const isStaff = activeMembership?.role === 'staff' || activeMembership?.role === 'admin';
+  const isAdmin = activeMembership?.role === 'admin';
+
+  const navItems = [
+    { label: 'Home', to: '/' },
+    { label: 'Discovery', to: '/board' },
+    { label: 'Report', to: '/report/new' },
+    { label: 'Matches', to: '/reports' },
+    { label: 'Staff Desk', to: '/staff', show: !me || isStaff },
+    { label: 'Admin', to: '/admin', show: isAdmin },
+  ].filter((item) => item.show !== false);
+
+  return (
+    <header className="sticky top-3.5 z-40 mx-auto w-full max-w-6xl px-3 sm:px-6">
+      <nav
+        aria-label="Primary navigation"
+        className="cloud-pill-nav flex items-center justify-between gap-3 rounded-full px-4 py-2 sm:px-5"
+      >
+        {/* Left brand mark */}
+        <Link
+          to="/"
+          className="flex shrink-0 items-center gap-2.5 rounded-full py-0.5 focus-visible:outline-2"
+        >
+          <FoundryCloverLogo className="h-7 w-7" />
+          <span className="text-[15px] font-extrabold tracking-tight text-[#111827]">
+            Foundry
+          </span>
+        </Link>
+
+        {/* Center desktop links */}
+        <div className="hidden items-center gap-1 lg:flex">
+          {navItems.map((item) => {
+            const active = pathname === item.to;
+            return (
+              <Link
+                key={item.to}
+                to={item.to}
+                className={`rounded-full px-3.5 py-1.5 text-[13px] transition ${
+                  active
+                    ? 'font-bold text-[#111827]'
+                    : 'font-medium text-[#6B7280] hover:bg-slate-100/80 hover:text-[#111827]'
+                }`}
+              >
+                {item.label}
+              </Link>
+            );
+          })}
+        </div>
+
+        {/* Right actions */}
+        <div className="hidden items-center gap-2 sm:flex">
+          {demoModeEnabled && (
+            <span className="rounded-full bg-[#EBF5FF] px-2.5 py-1 text-[11px] font-semibold text-[#1E40AF]">
+              Demo Mode
+            </span>
+          )}
+          <Link
+            to="/auth"
+            className="rounded-full px-3 py-1.5 text-[13px] font-semibold text-[#374151] transition hover:bg-slate-100 hover:text-[#111827]"
+          >
+            {me ? me.display_name : 'Login'}
+          </Link>
+          <Link
+            to={me ? '/board' : '/auth'}
+            className="cta-pill-dark px-5 py-2 text-[13px] font-semibold"
+          >
+            Get started
+          </Link>
+        </div>
+
+        {/* Mobile menu button */}
+        <div className="flex items-center gap-2 sm:hidden">
+          {demoModeEnabled && (
+            <span className="rounded-full bg-[#E8F4FF] px-2.5 py-1 text-[10px] font-semibold text-[#1E40AF]">
+              Demo
+            </span>
+          )}
+          <button
+            type="button"
+            onClick={() => setMobileOpen((v) => !v)}
+            aria-label={mobileOpen ? 'Close navigation menu' : 'Open navigation menu'}
+            aria-expanded={mobileOpen}
+            className="rounded-full p-2 text-[#111827] hover:bg-slate-100"
+          >
+            {mobileOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
+          </button>
+        </div>
+      </nav>
+
+      {/* Mobile collapsible drawer */}
+      {mobileOpen && (
+        <div className="cloud-card mt-2 p-4 sm:hidden">
+          <div className="flex flex-col gap-1">
+            {navItems.map((item) => (
+              <Link
+                key={item.to}
+                to={item.to}
+                onClick={() => setMobileOpen(false)}
+                className="rounded-2xl px-3.5 py-2.5 text-sm font-semibold text-[#111827] hover:bg-[#F5FAFF]"
+              >
+                {item.label}
+              </Link>
+            ))}
+          </div>
+          <div className="mt-3 flex flex-col gap-2 border-t border-slate-100 pt-3">
+            <Link
+              to="/auth"
+              onClick={() => setMobileOpen(false)}
+              className="rounded-full border border-slate-200 px-4 py-2 text-center text-sm font-semibold text-[#111827]"
+            >
+              {me ? `Signed in: ${me.display_name}` : 'Login / Demo Switcher'}
+            </Link>
+            <Link
+              to={me ? '/board' : '/auth'}
+              onClick={() => setMobileOpen(false)}
+              className="cta-pill-dark px-4 py-2.5 text-center text-sm font-semibold"
+            >
+              Get started
+            </Link>
+          </div>
+        </div>
+      )}
+    </header>
+  );
+}
