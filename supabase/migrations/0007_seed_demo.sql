@@ -17,8 +17,8 @@ INSERT INTO public.locations (id, campus_id, name, aliases, is_collection_point)
     ('b3db1dd6-dbf7-5713-94e9-877de5c214d3'::uuid, '569797cd-c47d-5e74-ad62-dee8967645f6'::uuid, 'Collection Desk', ARRAY['Security Desk', 'Lost & Found Desk'], true),
     ('3e092fcb-3b81-5266-90e3-57af6adafb48'::uuid, '569797cd-c47d-5e74-ad62-dee8967645f6'::uuid, 'Cafeteria', ARRAY['Canteen', 'Food Court'], false),
     ('12c44377-221d-5759-82e8-79290e47b994'::uuid, '17f7a4f1-1794-58c1-b433-4ef96e7cb086'::uuid, 'Library', ARRAY['Campus B Library'], false),
-    ('f912129c-20e0-58c1-8a38-18af38c68b9c'::uuid, '17f7a4f1-1794-58c1-8a38-18af38c68b9c'::uuid, 'Collection Desk', ARRAY['Campus B Desk'], true),
-    ('d199d47e-7c86-50f4-ba4a-6a344cf93adf'::uuid, '17f7a4f1-1794-58c1-8a38-18af38c68b9c'::uuid, 'Cafeteria', ARRAY['Campus B Cafeteria'], false)
+    ('f912129c-20e0-58c1-8a38-18af38c68b9c'::uuid, '17f7a4f1-1794-58c1-b433-4ef96e7cb086'::uuid, 'Collection Desk', ARRAY['Campus B Desk'], true),
+    ('d199d47e-7c86-50f4-ba4a-6a344cf93adf'::uuid, '17f7a4f1-1794-58c1-b433-4ef96e7cb086'::uuid, 'Cafeteria', ARRAY['Campus B Cafeteria'], false)
 ON CONFLICT (id) DO NOTHING;
 
 -- 3. Fictional non-production demo auth users (no passwords; RFC 2606 .invalid addresses)

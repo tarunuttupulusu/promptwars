@@ -39,13 +39,13 @@ The user explicitly requested that the Foundry web application adopt this **smoo
    - Top trust/context pill with overlapping illustrated avatars: e.g. `Demo Campus · NIAT × CDU Hyderabad`.
    - Centered bold 2-line display headline: `Report Smarter. Match Faster. Recover Safely.`
    - Crisp 2-line subtitle explaining campus lost-and-found with private proof & staff-verified handover.
-   - Black pill CTA: `Explore Board` (and secondary `Report Item`).
+   - Black pill CTA: `Try the demo` when demo mode is enabled, or `Explore Board` otherwise. Keep board and reporting links discoverable.
    - Centered playful 3D-style SVG/illustrated campus group artwork emerging from the bottom cloud bank.
 3. **Campus Trust Strip + Editorial Statement Block** (`uploaded_media_2`):
    - Clean white strip: `Campus Collection Points` / module badges (`Library Desk`, `Student Center`, `Tech Block`, `Hostel Gate`).
    - Centered editorial statement with inline pill badges:
      `Platform that [avatars] helps campus [sparkle] communities reunite items faster and recover [hand] safely`
-   - Subtle left/right callout (`2×` / `Baseline + AI`, `30%` / `Faster Custody`, or workflow callouts clearly framed as system capabilities — no fabricated testimonials/stats) + `Join Now` black pill CTA.
+   - Use factual callouts about matching clues and staff handover, with a black pill CTA.
 4. **"Why does it matter?" — 4-Column Growth Grid** (`uploaded_media_3`):
    - Eyebrow `Why does it matter?` + heading with pale-blue brush-stroke highlight: `Recovery Built for Real Campuses`.
    - 4 rounded white cards:
@@ -92,4 +92,4 @@ The user explicitly requested that the Foundry web application adopt this **smoo
   - `/inbox` — Persistent Recipient Inbox (unread filter, mark read)
   - `/staff` — Staff Desk (listing moderation publish/hide, custody intake/move/missing events, claim review queue with conflict-of-interest guard, atomic 6-digit handover verification + receipt)
   - `/admin` — Campus Administration (membership requests & role grants with last-admin guard, campus locations/collection points, safe worker health status)
-  - `/auth` — Sign In / Sign Up / Password Reset / Campus Membership Status + Honest Demo Mode Persona Switcher (labelled clearly as Demo Mode).
+  - `/auth` — Sign in, sign up, password reset, campus membership status, and fictional persona switcher. `/auth?demo=guided` adds the fictional headphones walkthrough when demo mode is enabled.

@@ -24,6 +24,16 @@ Foundry enforces strict campus isolation, server-derived identity, and human-in-
 | Matching & AI Worker (`services/worker`) | **Deterministic baseline + OpenAI-compatible adapter** | Baseline mode scores category, token overlap, location, and time proximity without external keys; live extraction/embeddings run only when `AI_PROVIDER` and `AI_API_KEY` are configured. Never auto-approves ownership. |
 | Notifications | **Local inbox (`local_inbox`)** | Writes outbox and recipient-scoped notifications inside transactions; external email delivery is disabled unless `EMAIL_PROVIDER` and `EMAIL_API_KEY` are configured. |
 
+## Guided demo
+
+With demo mode enabled, choose **Try the demo** on the home page to open the fictional headphones case.
+
+1. Select **Start sample report**. Review Alice’s prefilled report, submit it, and inspect the evidence for the found headphones. Submit a private claim with a fictional distinguishing detail.
+2. Open **Demo guide** and choose **Open staff desk as Sam**. Record custody for the found headphones, review the claim, and approve it for pickup.
+3. Return to **Demo guide** and open Alice’s claims to issue a pickup code. Switch to Sam to verify the code and confirm the return receipt.
+
+Matching in this walkthrough uses the deterministic baseline. With the local API running, the workflow uses SQLite and real server-side role checks. The offline browser demo uses browser storage and simulated roles. Use **Reset browser demo** to restart an offline walkthrough, or start the local API with a fresh `FOUNDRY_DATA_DIR` for a clean connected demo.
+
 ## Environment Configuration
 
 Copy [`.env.example`](.env.example) to `.env` for backend/worker configuration and [`apps/web/.env.example`](apps/web/.env.example) to `apps/web/.env` for Vite browser variables. Never prefix server secrets (`SUPABASE_JWT_SECRET`, `DATABASE_URL`, `AI_API_KEY`, `EMAIL_API_KEY`) with `VITE_`.
