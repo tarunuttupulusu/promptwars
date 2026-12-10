@@ -1,0 +1,19 @@
+# Dependencies & virtual environments
+node_modules/
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Build & local runtime data
+dist/
+*.tsbuildinfo
+.demo_data/
+.local_storage/
+.env
+apps/web/.env
+
+# Reanimate local verification captures
+.reanimate/
+test-results/
+playwright-report/
