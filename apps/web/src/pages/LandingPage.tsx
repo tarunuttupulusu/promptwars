@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   ArrowRight,
@@ -13,8 +13,10 @@ import { FloatingPillNav } from '../components/layout/FloatingPillNav';
 import { BrushHeading } from '../components/ui/BrushHeading';
 import { PastelListingCard } from '../components/ui/PastelListingCard';
 import { useAuth } from '../context/AuthContext';
+import { foundryApi } from '../lib/api';
 import { PUBLIC_PREVIEW_LISTINGS } from '../lib/demoStore';
 import { useScrollReveal } from '../lib/useReveal';
+import type { SafeListing } from '../types/foundry';
 import {
   BoyPointingMeadow,
   CurlyArrow,
@@ -108,12 +110,36 @@ const GROWTH_STEPS = [
 
 export function LandingPage() {
   const navigate = useNavigate();
-  const { demoModeEnabled } = useAuth();
+  const { me, activeMembership, demoModeEnabled } = useAuth();
+  const [liveListings, setLiveListings] = useState<SafeListing[] | null>(null);
   const growthReveal = useScrollReveal(0.12);
   const gridReveal = useScrollReveal(0.1);
   const envelopeReveal = useScrollReveal(0.15);
   const zigzagReveal = useScrollReveal(0.15);
   const philosophyReveal = useScrollReveal(0.15);
+
+  useEffect(() => {
+    if (!me || !activeMembership) {
+      setLiveListings(null);
+      return;
+    }
+    let cancelled = false;
+    foundryApi
+      .getListings({ campus_id: activeMembership.campus_id })
+      .then((items) => {
+        if (!cancelled && items.length > 0) {
+          setLiveListings(items.slice(0, 6));
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setLiveListings(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [me, activeMembership]);
+
+  const featuredListings = liveListings ?? PUBLIC_PREVIEW_LISTINGS;
 
   return (
     <div className="min-h-screen bg-white text-[#111827]">
@@ -138,7 +164,7 @@ export function LandingPage() {
               </span>
             </div>
             <span className="text-xs font-semibold text-[#374151]">
-              Demo Campus · NIAT × CDU Hyderabad
+              {demoModeEnabled ? 'Demo Campus · NIAT × CDU Hyderabad' : 'NIAT × CDU Hyderabad · Verified Campus'}
             </span>
           </div>
 
@@ -379,11 +405,17 @@ export function LandingPage() {
           <BrushHeading
             eyebrow="Safe Discovery Board"
             highlight="Items Waiting to Return Home"
-            subtitle="Only same-campus approved members view the full live board. Below are fictional demo previews showing how safe item cards hide private details."
+            subtitle={
+              liveListings
+                ? `Showing live approved listings for ${activeMembership?.campus_name ?? 'your campus'}. Private clues and contact details stay hidden.`
+                : demoModeEnabled
+                  ? 'Only same-campus approved members view the full live board. Below are fictional demo previews showing how safe item cards hide private details.'
+                  : 'Only verified same-campus members view the full live inventory. Preview cards below illustrate how safe listings protect private details.'
+            }
           />
 
           <div className="mt-12 grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3">
-            {PUBLIC_PREVIEW_LISTINGS.map((item, idx) => (
+            {featuredListings.map((item, idx) => (
               <div
                 key={item.report_id}
                 style={{ '--reveal-delay': `${idx * 70}ms` } as React.CSSProperties}
@@ -577,11 +609,13 @@ export function LandingPage() {
             </Link>
             <Link to="/auth" className="inline-flex items-center gap-1 text-[#1D4ED8] hover:underline">
               <CheckCircle2 className="h-3.5 w-3.5" />
-              Demo Mode Info
+              {demoModeEnabled ? 'Demo Mode Info' : 'Campus Sign In'}
             </Link>
           </div>
           <p className="mt-3 text-xs font-medium text-[#374151]">
-            Foundry · Lost &amp; Found Detective · Demo campus data is fictional and clearly separated from live APIs.
+            {demoModeEnabled
+              ? 'Foundry · Lost & Found Detective · Demo campus data is fictional and clearly separated from live APIs.'
+              : 'Foundry · Lost & Found Detective · NIAT × CDU Hyderabad · Privacy-first campus recovery.'}
           </p>
         </div>
 

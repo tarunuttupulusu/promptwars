@@ -89,15 +89,19 @@ export function WorkspaceShell({ title, subtitle, children }: WorkspaceShellProp
             >
               <Sparkles className="h-3 w-3 shrink-0" />
               <span className="hidden sm:inline">
-                {connectionMode === 'live_api' ? 'Connected API' : 'Offline browser demo'}
+                {connectionMode === 'live_api'
+                  ? demoModeEnabled
+                    ? 'Connected API'
+                    : 'Supabase Live'
+                  : 'Offline browser demo'}
               </span>
               <span className="sm:hidden">
-                {connectionMode === 'live_api' ? 'API' : 'Demo'}
+                {connectionMode === 'live_api' ? (demoModeEnabled ? 'API' : 'Live') : 'Demo'}
               </span>
             </span>
 
             <Link
-              to="/auth"
+              to={me ? '/auth?account=1' : '/auth'}
               className="max-w-[140px] truncate rounded-full border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-[#111827] hover:bg-slate-50"
             >
               {me ? `${me.display_name}` : 'Sign in'}

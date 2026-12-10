@@ -20,7 +20,7 @@ const CATEGORIES = [
 ];
 
 export function BoardPage() {
-  const { me, activeMembership, loading: authLoading } = useAuth();
+  const { me, activeMembership, demoModeEnabled, loading: authLoading } = useAuth();
   const navigate = useNavigate();
 
   const [listings, setListings] = useState<SafeListing[]>([]);
@@ -101,14 +101,15 @@ export function BoardPage() {
         <div className="cloud-card p-8 text-center">
           <p className="text-base font-bold text-[#111827]">Authentication required</p>
           <p className="mt-2 text-sm text-[#4B5563]">
-            Anonymous visitors see welcome pages only. Sign in or pick a Demo Mode persona to view
-            your campus discovery board.
+            {demoModeEnabled
+              ? 'Anonymous visitors see welcome pages only. Sign in or pick a Demo Mode persona to view your campus discovery board.'
+              : 'Anonymous visitors see welcome pages only. Sign in with your verified campus account to view your campus discovery board.'}
           </p>
           <Link
             to="/auth"
             className="mt-5 inline-block rounded-full bg-[#111827] px-6 py-2.5 text-sm font-semibold text-white"
           >
-            Sign in / Demo Mode
+            {demoModeEnabled ? 'Sign in / Demo Mode' : 'Sign in to Campus Board'}
           </Link>
         </div>
       </WorkspaceShell>
@@ -129,14 +130,15 @@ export function BoardPage() {
                 Campus Membership Pending or Revoked
               </h2>
               <p className="mt-1 text-sm text-amber-900">
-                Verified login alone does not grant access to campus listings. Ask a campus admin to
-                activate your membership, or switch to an active demo persona.
+                {demoModeEnabled
+                  ? 'Verified login alone does not grant access to campus listings. Ask a campus admin to activate your membership, or switch to an active demo persona.'
+                  : 'Verified login alone does not grant access to campus listings. Ask a campus administrator to approve your membership request.'}
               </p>
               <Link
                 to="/auth"
                 className="mt-4 inline-block rounded-full bg-[#111827] px-4 py-2 text-xs font-semibold text-white"
               >
-                Check Membership / Switch Persona
+                {demoModeEnabled ? 'Check Membership / Switch Persona' : 'Check Membership Status'}
               </Link>
             </div>
           </div>

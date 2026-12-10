@@ -655,7 +655,7 @@ export const foundryApi = {
     >('/admin/health', { method: 'GET' }, () => demoStore.getAdminHealth(currentToken));
     return {
       status: data.status ?? 'ok',
-      engine_mode: data.engine_mode ?? data.matching_engine ?? 'baseline-v1',
+      engine_mode: data.engine_mode ?? data.matching_engine ?? 'intelligent-v2',
       jobs: {
         queued: data.jobs?.queued ?? 0,
         running: data.jobs?.running ?? 0,
@@ -666,5 +666,21 @@ export const foundryApi = {
       outbox_pending: data.outbox_pending ?? 0,
       checked_at: data.checked_at ?? new Date().toISOString(),
     };
+  },
+
+  getSuggestedQuestions(claimId: string): Promise<{ claim_id: string; questions: string[]; source: string }> {
+    return requestWithFallback(
+      `/staff/claims/${encodeURIComponent(claimId)}/suggested-questions`,
+      { method: 'GET' },
+      () => ({
+        claim_id: claimId,
+        questions: [
+          'What exact brand name or logo is visible on the item?',
+          'Describe a non-public sticker, scratch, or inside detail only the owner would know.',
+          'Roughly what time window and specific spot in that area was it last seen?',
+        ],
+        source: 'intelligent-assistant-v2',
+      }),
+    );
   },
 };

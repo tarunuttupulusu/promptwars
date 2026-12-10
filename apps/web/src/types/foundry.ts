@@ -130,6 +130,7 @@ export interface MatchCandidate {
   supporting: string[];
   conflicting: string[];
   missing: string[];
+  evidence_coverage?: 'strong' | 'partial' | 'weak';
   requires_staff_review: boolean;
 }
 

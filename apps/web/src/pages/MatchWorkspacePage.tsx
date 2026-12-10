@@ -119,6 +119,17 @@ export function MatchWorkspacePage() {
                         <span className="rounded-full bg-[#111827] px-3 py-1 text-xs font-bold text-white">
                           {cand.score} {cand.score_label}
                         </span>
+                        {cand.evidence_coverage && (
+                          <span
+                            className={`rounded-full px-3 py-1 text-xs font-semibold capitalize ${
+                              cand.evidence_coverage === 'strong'
+                                ? 'bg-emerald-50 text-emerald-800'
+                                : 'bg-amber-50 text-amber-800'
+                            }`}
+                          >
+                            {cand.evidence_coverage} evidence
+                          </span>
+                        )}
                         <span className="rounded-full bg-[#E8F4FF] px-3 py-1 text-xs font-semibold capitalize text-[#1E3A8A]">
                           {cand.category} · {cand.approximate_location_name}
                         </span>

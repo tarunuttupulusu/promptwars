@@ -25,7 +25,7 @@ import { WorkspaceShell } from '../components/layout/WorkspaceShell';
 type StaffTab = 'claims' | 'custody' | 'moderation';
 
 export function StaffDeskPage() {
-  const { me, activeMembership } = useAuth();
+  const { me, activeMembership, demoModeEnabled } = useAuth();
   const isStaff = activeMembership?.role === 'staff' || activeMembership?.role === 'admin';
 
   const [tab, setTab] = useState<StaffTab>('claims');
@@ -39,9 +39,11 @@ export function StaffDeskPage() {
   const [error, setError] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
 
-  // Decision drafts
+  // Decision drafts & AI suggested verification questions
   const [safeMsgByClaim, setSafeMsgByClaim] = useState<Record<string, string>>({});
   const [internalReasonByClaim, setInternalReasonByClaim] = useState<Record<string, string>>({});
+  const [suggestedByClaim, setSuggestedByClaim] = useState<Record<string, string[]>>({});
+  const [loadingSuggestions, setLoadingSuggestions] = useState<Record<string, boolean>>({});
 
   // Custody form
   const [custodyReportId, setCustodyReportId] = useState('');
@@ -98,14 +100,15 @@ export function StaffDeskPage() {
             <div>
               <p className="text-sm font-bold text-amber-950">Staff Access Required</p>
               <p className="mt-1 text-xs text-amber-900">
-                Students cannot call staff review or handover endpoints. Switch to Staff Sam or
-                Admin Ada in Demo Mode to test Staff Desk workflows.
+                {demoModeEnabled
+                  ? 'Students cannot call staff review or handover endpoints. Switch to Staff Sam or Admin Ada in Demo Mode to test Staff Desk workflows.'
+                  : 'Campus staff or administrator authorization is required to review claims, log desk custody, and confirm handovers.'}
               </p>
               <Link
                 to="/auth"
                 className="mt-3 inline-block rounded-full bg-[#111827] px-4 py-2 text-xs font-semibold text-white"
               >
-                Switch Demo Persona
+                {demoModeEnabled ? 'Switch Demo Persona' : 'Campus Sign In'}
               </Link>
             </div>
           </div>
@@ -123,6 +126,18 @@ export function StaffDeskPage() {
       loadQueue();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to start review.');
+    }
+  };
+
+  const handleSuggestQuestions = async (claimId: string) => {
+    setLoadingSuggestions((prev) => ({ ...prev, [claimId]: true }));
+    try {
+      const res = await foundryApi.getSuggestedQuestions(claimId);
+      setSuggestedByClaim((prev) => ({ ...prev, [claimId]: res.questions }));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to generate question suggestions.');
+    } finally {
+      setLoadingSuggestions((prev) => ({ ...prev, [claimId]: false }));
     }
   };
 
@@ -387,6 +402,14 @@ export function StaffDeskPage() {
                                   <>
                                     <button
                                       type="button"
+                                      disabled={loadingSuggestions[claim.id]}
+                                      onClick={() => handleSuggestQuestions(claim.id)}
+                                      className="rounded-full border border-sky-200 bg-sky-50 px-4 py-2 text-xs font-semibold text-[#1E3A8A] hover:bg-sky-100 disabled:opacity-50"
+                                    >
+                                      {loadingSuggestions[claim.id] ? 'Suggesting...' : 'AI Suggest Questions'}
+                                    </button>
+                                    <button
+                                      type="button"
                                       onClick={() => handleDecision(claim, 'request_information')}
                                       className="rounded-full border border-amber-300 bg-amber-50 px-4 py-2 text-xs font-semibold text-amber-900"
                                     >
@@ -411,6 +434,27 @@ export function StaffDeskPage() {
                               </>
                             )}
                           </div>
+                          {suggestedByClaim[claim.id] && suggestedByClaim[claim.id].length > 0 && (
+                            <div className="rounded-2xl border border-sky-100 bg-[#F5FAFF] p-3">
+                              <p className="text-[11px] font-bold text-[#1E3A8A]">
+                                Non-leading verification questions (click to insert):
+                              </p>
+                              <div className="mt-2 flex flex-wrap gap-2">
+                                {suggestedByClaim[claim.id].map((q) => (
+                                  <button
+                                    key={q}
+                                    type="button"
+                                    onClick={() =>
+                                      setSafeMsgByClaim((prev) => ({ ...prev, [claim.id]: q }))
+                                    }
+                                    className="rounded-full border border-sky-200 bg-white px-3 py-1.5 text-left text-[11px] font-medium text-[#111827] hover:bg-sky-50"
+                                  >
+                                    + {q}
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
+                          )}
                         </div>
                       ) : (claim.state === 'approved' || claim.state === 'ready_for_collection') ? (
                         <div className="mt-4 space-y-3 border-t border-slate-100 pt-4">

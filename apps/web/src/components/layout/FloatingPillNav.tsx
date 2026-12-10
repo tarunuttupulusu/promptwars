@@ -71,16 +71,24 @@ export function FloatingPillNav() {
             </span>
           )}
           <Link
-            to="/auth"
-            className="rounded-full px-3 py-1.5 text-[13px] font-semibold text-[#374151] transition hover:bg-slate-100 hover:text-[#111827]"
+            to={me ? '/auth?account=1' : '/auth'}
+            className="inline-flex items-center gap-2 rounded-full px-3 py-1.5 text-[13px] font-semibold text-[#374151] transition hover:bg-slate-100 hover:text-[#111827]"
           >
-            {me ? me.display_name : 'Login'}
+            {me && (
+              <span
+                className="flex h-6 w-6 items-center justify-center rounded-full bg-[#DBEAFE] text-[11px] font-extrabold text-[#1E3A8A]"
+                aria-hidden="true"
+              >
+                {me.display_name.slice(0, 1).toUpperCase()}
+              </span>
+            )}
+            <span>{me ? me.display_name : 'Login'}</span>
           </Link>
           <Link
             to={startPath}
             className="cta-pill-dark px-5 py-2 text-[13px] font-semibold"
           >
-            Get started
+            {me ? 'Open Board' : 'Get started'}
           </Link>
         </div>
 

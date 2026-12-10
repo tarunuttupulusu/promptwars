@@ -202,7 +202,7 @@ export function ReportWizardPage() {
             to="/auth"
             className="mt-4 inline-block rounded-full bg-[#111827] px-5 py-2.5 text-xs font-semibold text-white"
           >
-            Go to Sign In / Demo Switcher
+            {demoModeEnabled ? 'Go to Sign In / Demo Switcher' : 'Go to Campus Sign In'}
           </Link>
         </div>
       </WorkspaceShell>

@@ -13,7 +13,7 @@ import type {
 import { WorkspaceShell } from '../components/layout/WorkspaceShell';
 
 export function AdminPage() {
-  const { me, activeMembership } = useAuth();
+  const { me, activeMembership, demoModeEnabled } = useAuth();
   const isAdmin = activeMembership?.role === 'admin';
 
   const [memberships, setMemberships] = useState<CampusMembership[]>([]);
@@ -63,14 +63,15 @@ export function AdminPage() {
             <div>
               <p className="text-sm font-bold text-amber-950">Admin Role Required</p>
               <p className="mt-1 text-xs text-amber-900">
-                Switch to Admin Ada in Demo Mode to manage campus memberships, collection points,
-                and safe worker health.
+                {demoModeEnabled
+                  ? 'Switch to Admin Ada in Demo Mode to manage campus memberships, collection points, and safe worker health.'
+                  : 'Campus administrator authorization is required to manage memberships, locations, and system health.'}
               </p>
               <Link
                 to="/auth"
                 className="mt-3 inline-block rounded-full bg-[#111827] px-4 py-2 text-xs font-semibold text-white"
               >
-                Switch Demo Persona
+                {demoModeEnabled ? 'Switch Demo Persona' : 'Campus Sign In'}
               </Link>
             </div>
           </div>

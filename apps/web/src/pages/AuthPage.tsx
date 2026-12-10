@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   AlertCircle,
@@ -63,6 +63,7 @@ export function AuthPage() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const guidedDemo = demoModeEnabled && searchParams.get('demo') === 'guided';
+  const showAccountView = searchParams.get('account') === '1';
   const AccountHeading = guidedDemo ? 'h2' : 'h1';
   const [tab, setTab] = useState<AuthTab>('signin');
   const [email, setEmail] = useState('');
@@ -71,6 +72,12 @@ export function AuthPage() {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!guidedDemo && !showAccountView && me && activeMembership) {
+      navigate('/board', { replace: true });
+    }
+  }, [guidedDemo, showAccountView, me, activeMembership, navigate]);
 
   const handleRequestMembership = async () => {
     setBusy(true);
@@ -236,8 +243,8 @@ export function AuthPage() {
               Sign in to Foundry
             </AccountHeading>
             <p className="mt-1.5 text-sm text-[#4B5563]">
-              Campus membership is verified server-side. Verified email or Google sign-in creates
-              your profile and lets a campus admin approve your access.
+              Sign in with Google or your campus email to access the NIAT × CDU Hyderabad
+              discovery board, submit reports, and track recoveries right away.
             </p>
 
             {/* Current membership summary if signed in */}
@@ -558,8 +565,8 @@ export function AuthPage() {
                     },
                     {
                       step: '02',
-                      title: 'Request Campus Membership',
-                      desc: 'New accounts join as pending members for NIAT × CDU Hyderabad until a campus administrator approves access.',
+                      title: 'Instant Student Campus Access',
+                      desc: 'Verified Google and email logins join NIAT × CDU Hyderabad as active student members and open the Discovery Board right away.',
                       icon: UserCheck,
                       tone: 'bg-[#FEF3C7] text-[#B45309]',
                     },
