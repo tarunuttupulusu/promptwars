@@ -6,7 +6,7 @@ Campus Lost & Found inventory, evidence-backed candidate matching, private owner
 
 Foundry enforces strict campus isolation, server-derived identity, and human-in-the-loop ownership verification:
 
-- **`apps/web/`** — React + TypeScript + Vite + Tailwind CSS client application (SPA with `vercel.json` rewrites).
+- **`apps/web/`** — React + TypeScript + Vite + Tailwind CSS client application (SPA routing in the repository-root `vercel.json`).
 - **`services/api/`** — FastAPI + Pydantic backend (`/api/v1/*`) enforcing campus scoping, optimistic `row_version` concurrency, `Idempotency-Key` semantics, magic-byte upload checks, 6-digit pickup-code hashing with 5-attempt lockout, and atomic handover completion.
 - **`services/worker/`** — LangGraph workflow, deterministic baseline & provider-neutral AI adapters (`VisionExtractor`, `TextEmbedder`, `QuestionGenerator`), outbox dispatcher, and retrieval evaluation harness.
 - **`supabase/`** — Ordered PostgreSQL + pgvector + RLS + Storage migrations (`0001`–`0007`) and operator setup guide (`supabase/README.md`).
@@ -110,25 +110,32 @@ Detailed SQL notes and the operator admin-bootstrap procedure live in [`supabase
    - Migration `0006_rls_storage_procedures.sql` provisions three **private** buckets (`report-originals`, `report-previews`, `claim-evidence`) with a 5 MB file limit, MIME restrictions, and metadata-authorised `storage.objects` `SELECT` policies.
    - Direct client uploads/overwrites on `storage.objects` are denied; files enter via server-bound upload intents and are read via short-lived signed URLs.
 
-## Vercel Deployment Guide (`apps/web`)
+## Vercel Services deployment
 
-Deploy the React frontend to Vercel and host `services/api` + `services/worker` separately on a Python-capable platform (such as Render, Railway, Fly.io, or Cloud Run) over HTTPS:
+Import the GitHub repository into a single Vercel project with **Root Directory** set to the repository root. If the project previously targeted `apps/web`, clear its frontend-specific build and output overrides. The root [`vercel.json`](vercel.json) defines both builds and routes them through the same domain.
 
-1. **Import Repository in Vercel** and set **Root Directory** to `apps/web`.
-2. **Build & Output Settings**:
-   - Framework Preset: `Vite`
-   - Build Command: `npm run build`
-   - Output Directory: `dist`
-   - SPA routing fallback (`/(.*) -> /index.html`) is already configured in [`apps/web/vercel.json`](apps/web/vercel.json).
-3. **Configure Vercel Environment Variables** (browser-safe `VITE_*` only):
-   - `VITE_SUPABASE_URL` = `https://<project-ref>.supabase.co`
-   - `VITE_SUPABASE_PUBLISHABLE_KEY` = `<your-supabase-publishable-key>`
-   - `VITE_API_BASE_URL` = `https://<your-python-api-host>/api/v1`
-   - `VITE_DEMO_MODE` = `false`
-4. **Link CORS on the Python API Host**:
-   - On `services/api`, set:
-     - `ENV=production`
-     - `DEMO_MODE=false` (startup fails if `DEMO_MODE=true` when `ENV=production`)
-     - `ALLOWED_ORIGINS=https://<your-vercel-app>.vercel.app` (comma-separated exact HTTPS origins; wildcard `*` and HTTP non-localhost origins are rejected at startup)
-     - `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_JWT_ISSUER`, and (if HS256) `SUPABASE_JWT_SECRET`.
-   - Deploy `services/worker` as a separate background process alongside the API (never rely on in-request tasks for durable processing).
+| Name | Public paths | Runtime |
+|---|---|---|
+| `web` | `/` and all paths outside `/api` | Vite SPA with a service-scoped `index.html` fallback |
+| `api` | `/api` and its descendants | FastAPI, with application endpoints at `/api/v1/*` |
+
+The browser uses same-origin `/api/v1`. Leave `VITE_API_BASE_URL` unset or set it to `/api/v1`. Service bindings apply to server-side calls. The static web app makes its requests from the browser, and the worker package has no running consumer or service-to-service calls.
+
+### Local test with Vercel CLI
+
+With the dependencies installed as above, run from the repository root:
+
+```powershell
+$env:ENV = "development"
+$env:DEMO_MODE = "true"
+$env:VITE_DEMO_MODE = "true"
+vercel.cmd dev --local --listen 127.0.0.1:3000
+```
+
+Open `http://127.0.0.1:3000` and load a deep link such as `/board` directly. Check `GET /api/v1/health` for the API response and `GET /api/v1/me` without a bearer token for a `401` on the same origin.
+
+### Protected Preview
+
+Keep Vercel system environment variables enabled. Enable Deployment Protection, then set `ENV=development`, `DEMO_MODE=true`, and `VITE_DEMO_MODE=true` for **Preview** only. Remove any previously configured external `VITE_API_BASE_URL` and leave `DATABASE_URL` and `FOUNDRY_DATA_DIR` unset. The demo runs without Supabase or AI credentials. Use fictional reports and images because each function instance has its own temporary storage. Preview uploads are subject to [Vercel's function payload limit](https://vercel.com/docs/errors/function_payload_too_large).
+
+The hosted API rejects non-demo startup until it has durable database and private object storage adapters. Vercel Production also rejects demo startup. Set `VITE_DEMO_MODE=false` in Production to disable the browser's offline demo. The worker stays outside the deployment until it has a runnable consumer and durable jobs. The deployment config does not apply Supabase migrations.

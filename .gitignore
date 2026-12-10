@@ -10,6 +10,7 @@ dist/
 *.tsbuildinfo
 .demo_data/
 .local_storage/
+.vercel/
 .env
 apps/web/.env
 

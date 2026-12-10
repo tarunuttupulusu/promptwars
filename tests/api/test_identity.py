@@ -25,6 +25,35 @@ def test_health_and_unauthenticated_boundary(client):
         assert err["request_id"]
 
 
+def test_vercel_preview_demo_uses_temporary_storage(monkeypatch, tmp_path):
+    monkeypatch.setenv("VERCEL_ENV", "preview")
+    monkeypatch.delenv("FOUNDRY_DATA_DIR", raising=False)
+    monkeypatch.setattr("services.api.app.main.gettempdir", lambda: str(tmp_path))
+
+    app = create_app(demo=True, environment="development")
+    with TestClient(app) as client:
+        response = client.get("/api/v1/health")
+        assert response.status_code == 200
+        assert response.json()["demo_mode"] is True
+        assert app.state.store.database.is_relative_to(tmp_path)
+
+
+def test_vercel_production_rejects_demo_with_development_env(monkeypatch):
+    monkeypatch.setenv("VERCEL_ENV", "production")
+    with pytest.raises(RuntimeError, match="DEMO_MODE cannot run in production"):
+        create_app(demo=True, environment="development")
+
+
+@pytest.mark.parametrize("target", ["preview", "production"])
+def test_vercel_hosted_api_rejects_non_demo_without_durable_storage(monkeypatch, target):
+    monkeypatch.setenv("VERCEL_ENV", target)
+    monkeypatch.setenv("SUPABASE_URL", "https://example.supabase.co")
+    app = create_app(demo=False, environment="development")
+
+    with pytest.raises(RuntimeError, match="durable storage"), TestClient(app):
+        pass
+
+
 def test_t01_verified_user_without_active_membership_denied(client):
     me = client.get("/api/v1/me", headers=auth_headers("pending"))
     assert me.status_code == 200

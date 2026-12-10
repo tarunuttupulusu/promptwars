@@ -4,6 +4,7 @@ import os
 import re
 from contextlib import asynccontextmanager
 from pathlib import Path
+from tempfile import gettempdir
 from typing import Annotated, Literal
 from urllib.parse import urlsplit
 from uuid import UUID
@@ -355,13 +356,16 @@ def origins(environment):
 
 
 def create_app(*, demo=None, environment=None, data_dir=None):
-    env = (environment or os.getenv("ENV", "development")).strip().lower()
+    vercel_env = os.getenv("VERCEL_ENV")
+    env = "production" if vercel_env == "production" else (environment or os.getenv("ENV", "development")).strip().lower()
     demo_enabled = flag(os.getenv("DEMO_MODE", "false")) if demo is None else demo
     if demo_enabled and env == "production":
         raise RuntimeError("DEMO_MODE cannot run in production.")
 
     @asynccontextmanager
     async def lifespan(application):
+        if vercel_env in ("preview", "production") and not demo_enabled:
+            raise RuntimeError("The hosted Vercel API requires durable storage outside of a fictional Preview demo.")
         if os.getenv("DATABASE_URL"):
             raise RuntimeError("This API does not implement the Postgres runtime adapter. Unset DATABASE_URL for local SQLite.")
         supabase_url = os.getenv("SUPABASE_URL", "").strip()
@@ -372,7 +376,8 @@ def create_app(*, demo=None, environment=None, data_dir=None):
             os.getenv("SUPABASE_PUBLISHABLE_KEY", ""),
         )
         selected_directory = data_dir or os.getenv("FOUNDRY_DATA_DIR")
-        directory = Path(selected_directory) if selected_directory else MODE_DIRECTORY / ("demo" if demo_enabled else "auth")
+        storage_root = Path(gettempdir()) / "foundry" if vercel_env == "preview" else MODE_DIRECTORY
+        directory = Path(selected_directory) if selected_directory else storage_root / ("demo" if demo_enabled else "auth")
         default_campus = os.getenv("FOUNDRY_DEFAULT_CAMPUS_ID")
         application.state.default_campus = str(UUID(default_campus)) if default_campus and not demo_enabled else None
         application.state.store = Store(directory, demo=demo_enabled)

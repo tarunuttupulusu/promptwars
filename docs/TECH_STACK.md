@@ -29,7 +29,7 @@ flowchart TD
  J --> P[Configured AI provider]
  J --> N[Notification adapter]
 ```
-Deploy frontend to a static host such as Vercel; deploy API and long-running worker to a Python-capable host. Use separate processes for API and jobs. Do not rely on an in-request background task surviving process termination. Use HTTPS and exact allowed web origins. A single repository and one database are enough for the MVP.
+The repository's Vercel Services configuration builds the web and API together for same-origin demos. Hosted production workflows require a shared database and private object storage. Run the long-running worker separately from API requests once it has a durable job consumer. Use HTTPS and exact allowed web origins.
 
 ## Authentication boundary
 Browser obtains a Supabase session. API verifies signature, issuer, audience and expiry against configured project keys; never trust a merely decoded token. Ordinary reads use a user-scoped database client carrying the user's token, preserving RLS. Privileged domain operations use narrowly scoped stored procedures with actor checks. Isolate elevated worker credentials; never use a service-role client as the default for arbitrary student requests.
