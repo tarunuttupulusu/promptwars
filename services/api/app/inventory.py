@@ -110,7 +110,9 @@ class Inventory:
         if not forced and not qualifies:
             return None
         self.d.put(
-            """INSERT INTO matches VALUES (?,?,?,?,?,?,?,?,?,'suggested',?)
+            """INSERT INTO matches(id,campus_id,lost_report_id,found_report_id,lost_version,found_version,
+                  score,evidence,scoring_version,state,updated_at)
+               VALUES (?,?,?,?,?,?,?,?,?,'suggested',?)
                ON CONFLICT(lost_report_id,found_report_id) DO UPDATE SET
                lost_version=excluded.lost_version,found_version=excluded.found_version,score=excluded.score,
                evidence=excluded.evidence,scoring_version=excluded.scoring_version,updated_at=excluded.updated_at,
@@ -149,7 +151,7 @@ class Inventory:
         custody = self.d.one(
             """SELECT c.action,l.name AS location_name FROM custody_events c
                JOIN locations l ON l.id=c.location_id
-               WHERE c.found_report_id=? ORDER BY c.created_at DESC,c.rowid DESC LIMIT 1""",
+               WHERE c.found_report_id=? ORDER BY c.created_at DESC,c.id DESC LIMIT 1""",
             (row["report_id"],),
         )
         if report and report["state"] == "reserved":
@@ -183,7 +185,10 @@ class Inventory:
             if report[field]:
                 safe_attrs[field] = safe_text(report[field])
         self.d.put(
-            """INSERT INTO report_listings VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
+            """INSERT INTO report_listings(report_id,campus_id,safe_title,safe_description,category,
+                  approximate_location_id,event_date,safe_attributes,preview_image_id,publication_state,
+                  source_version,updated_at)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
                ON CONFLICT(report_id) DO UPDATE SET safe_title=excluded.safe_title,safe_description=excluded.safe_description,
                category=excluded.category,approximate_location_id=excluded.approximate_location_id,event_date=excluded.event_date,
                safe_attributes=excluded.safe_attributes,publication_state=excluded.publication_state,
@@ -274,7 +279,7 @@ class Inventory:
         if report["state"] != "open":
             raise conflict("Only open reports can receive evidence.")
         evidence_id = uid()
-        self.d.put("INSERT INTO private_evidence VALUES (?,?,NULL,?,?,?)",
+        self.d.put("INSERT INTO private_evidence(id,report_id,claim_id,author_id,body,created_at) VALUES (?,?,NULL,?,?,?)",
                    (evidence_id, report["id"], self.d.actor, data.private_evidence, now()))
         return {"id": evidence_id}
 

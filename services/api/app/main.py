@@ -23,6 +23,7 @@ from .auth import SupabaseAuth, demo_actor, unauthorized
 from .domain import Domain
 from .images import Images
 from .inventory import ENGINE, Inventory, report_out
+from .postgres_store import PostgresStore
 from .recovery import InvalidPickup, Recovery
 from .store import DomainError, Store, conflict, encode, fingerprint, uid
 
@@ -47,12 +48,13 @@ def get_actor(request: Request, credentials: Annotated[HTTPAuthorizationCredenti
     state = request.app.state
     if state.store.demo:
         return demo_actor(credentials.credentials)
-    actor = state.auth.verify(credentials.credentials)
+    actor, profile_meta = state.auth.verify_with_profile(credentials.credentials)
+    display_name = profile_meta.get("display_name") or "Campus member"
     with state.store.connection() as db:
         exists = db.execute("SELECT 1 FROM profiles WHERE user_id=?", (actor,)).fetchone()
     if not exists:
         with state.store.connection(write=True) as db:
-            db.execute("INSERT OR IGNORE INTO profiles(user_id,display_name) VALUES (?,'Campus member')", (actor,))
+            db.execute("INSERT OR IGNORE INTO profiles(user_id,display_name) VALUES (?,?)", (actor, display_name))
             if state.default_campus:
                 db.execute(
                     """INSERT OR IGNORE INTO campus_memberships(id,user_id,campus_id,role,state)
@@ -117,13 +119,17 @@ def mutate(request, actor, payload, operation, status=200, *, key_required=True,
         if key:
             saved_result = {"pickup_session_id": result["pickup_session_id"]} if pickup_claim else result
             saved = encode({"response": saved_result, "scopes": sorted(domain.scopes)})
-            db.execute("INSERT INTO idempotency VALUES (?,?,?,?,?,?,?)", (*action, digest, status, saved))
+            db.execute(
+                "INSERT INTO idempotency(actor_id,method,resource,key,fingerprint,status,response) VALUES (?,?,?,?,?,?,?)",
+                (*action, digest, status, saved),
+            )
         return JSONResponse(result, status_code=status)
 
 
 @API.get("/health")
 def health(request: Request):
-    return {"status": "ok", "demo_mode": request.app.state.store.demo, "database": "sqlite",
+    return {"status": "ok", "demo_mode": request.app.state.store.demo,
+            "database": getattr(request.app.state.store, "db_kind", "sqlite"),
             "matching_engine": ENGINE, "delivery": "local_inbox"}
 
 
@@ -364,23 +370,32 @@ def create_app(*, demo=None, environment=None, data_dir=None):
 
     @asynccontextmanager
     async def lifespan(application):
-        if vercel_env in ("preview", "production") and not demo_enabled:
+        database_url = os.getenv("DATABASE_URL", "").strip()
+        if demo_enabled and database_url:
+            raise RuntimeError("DEMO_MODE cannot run against a Postgres DATABASE_URL.")
+        if vercel_env in ("preview", "production") and not demo_enabled and not database_url:
             raise RuntimeError("The hosted Vercel API requires durable storage outside of a fictional Preview demo.")
-        if os.getenv("DATABASE_URL"):
-            raise RuntimeError("This API does not implement the Postgres runtime adapter. Unset DATABASE_URL for local SQLite.")
         supabase_url = os.getenv("SUPABASE_URL", "").strip()
         if not demo_enabled and not supabase_url:
             raise RuntimeError("Configure SUPABASE_URL or start a local DEMO_MODE session.")
         application.state.auth = None if demo_enabled else SupabaseAuth(
             supabase_url, os.getenv("SUPABASE_JWT_ISSUER") or None, os.getenv("SUPABASE_JWT_SECRET") or None,
-            os.getenv("SUPABASE_PUBLISHABLE_KEY", ""),
+            os.getenv("SUPABASE_PUBLISHABLE_KEY", ""), os.getenv("SUPABASE_JWKS_URL") or None,
         )
         selected_directory = data_dir or os.getenv("FOUNDRY_DATA_DIR")
         storage_root = Path(gettempdir()) / "foundry" if vercel_env == "preview" else MODE_DIRECTORY
         directory = Path(selected_directory) if selected_directory else storage_root / ("demo" if demo_enabled else "auth")
         default_campus = os.getenv("FOUNDRY_DEFAULT_CAMPUS_ID")
         application.state.default_campus = str(UUID(default_campus)) if default_campus and not demo_enabled else None
-        application.state.store = Store(directory, demo=demo_enabled)
+        if database_url:
+            application.state.store = PostgresStore(
+                database_url,
+                directory,
+                supabase_url=supabase_url,
+                supabase_secret_key=os.getenv("SUPABASE_SECRET_KEY", "").strip(),
+            )
+        else:
+            application.state.store = Store(directory, demo=demo_enabled)
         yield
 
     application = FastAPI(title="Foundry API", version="1.0.0", lifespan=lifespan, responses=ERRORS,

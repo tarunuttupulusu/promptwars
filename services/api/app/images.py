@@ -115,6 +115,9 @@ class Images:
         raw_key, preview_key = f"originals/{key}", f"previews/{key}.webp"
         self.save(self.path(raw_key), content)
         self.save(self.path(preview_key), preview)
+        if hasattr(self.d.store, "upload_storage"):
+            self.d.store.upload_storage("report-originals", raw_key, content, intent["media_type"])
+            self.d.store.upload_storage("report-previews", preview_key, preview, "image/webp")
         self.d.put(
             """INSERT INTO report_images(id,report_id,uploader_id,raw_object_key,preview_object_key,media_type,
                    byte_size,checksum,created_at) VALUES (?,?,?,?,?,?,?,?,?)""",
@@ -172,6 +175,11 @@ class Images:
             raise missing()
         key, mime = self.permitted(image_id, variant)
         file = self.path(key)
+        if not file.is_file() and hasattr(self.d.store, "download_storage"):
+            bucket = "report-previews" if variant == "preview" else "report-originals"
+            fetched = self.d.store.download_storage(bucket, key)
+            if fetched is not None:
+                self.save(file, fetched)
         if not file.is_file():
             raise missing()
         return file, mime

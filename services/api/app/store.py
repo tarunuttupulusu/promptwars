@@ -88,6 +88,8 @@ def paginate(rows, limit, cursor, key="id"):
 
 
 class Store:
+    db_kind = "sqlite"
+
     def __init__(self, directory: Path, demo=True):
         self.demo = demo
         directory.mkdir(parents=True, exist_ok=True)

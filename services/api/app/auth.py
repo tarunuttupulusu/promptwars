@@ -23,7 +23,7 @@ def demo_actor(token):
 
 
 class SupabaseAuth:
-    def __init__(self, url, issuer, secret, publishable_key):
+    def __init__(self, url, issuer, secret, publishable_key, jwks_url=None):
         root = url.rstrip("/")
         parsed = urlsplit(root)
         if parsed.scheme != "https" or not parsed.hostname or parsed.path or parsed.username or parsed.query or parsed.fragment:
@@ -36,9 +36,9 @@ class SupabaseAuth:
         self.issuer = issuer or self.auth_url
         self.secret = secret
         self.publishable_key = publishable_key
-        self.jwks = jwt.PyJWKClient(f"{self.auth_url}/.well-known/jwks.json", timeout=4)
+        self.jwks = jwt.PyJWKClient(jwks_url or f"{self.auth_url}/.well-known/jwks.json", timeout=4)
 
-    def verify(self, token):
+    def verify_with_profile(self, token):
         try:
             algorithm = jwt.get_unverified_header(token)["alg"]
             if algorithm == "HS256" and self.secret:
@@ -73,4 +73,18 @@ class SupabaseAuth:
             raise unavailable() from None
         if not isinstance(user, dict) or user.get("id") != actor or not user.get("email_confirmed_at"):
             raise unauthorized()
+        meta = user.get("user_metadata") if isinstance(user.get("user_metadata"), dict) else {}
+        email = user.get("email") if isinstance(user.get("email"), str) else ""
+        raw_name = (
+            meta.get("display_name")
+            or meta.get("full_name")
+            or meta.get("name")
+            or (email.split("@", 1)[0] if "@" in email else "")
+            or "Campus member"
+        )
+        display_name = str(raw_name).strip()[:80] or "Campus member"
+        return actor, {"display_name": display_name, "email": email}
+
+    def verify(self, token):
+        actor, _ = self.verify_with_profile(token)
         return actor

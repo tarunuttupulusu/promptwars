@@ -86,14 +86,14 @@ class Domain:
 
     def audit(self, campus, action, target_type, target_id):
         self.put(
-            "INSERT INTO audit_events VALUES (?,?,?,?,?,?,?,?)",
+            "INSERT INTO audit_events(id,campus_id,actor_id,action,target_type,target_id,request_id,created_at) VALUES (?,?,?,?,?,?,?,?)",
             (uid(), campus, self.actor, action, target_type, target_id, self.request_id, now()),
         )
 
     def event(self, campus, target_type, target_id, event, dedupe, readers=(), title="", message=""):
         event_id, timestamp = uid(), now()
         inserted = self.put(
-            "INSERT OR IGNORE INTO outbox_events VALUES (?,?,?,?,?,?,?)",
+            "INSERT OR IGNORE INTO outbox_events(id,aggregate_type,aggregate_id,event_type,safe_payload,dedupe_key,created_at) VALUES (?,?,?,?,?,?,?)",
             (event_id, target_type, target_id, event, encode({"campus_id": campus}), dedupe, timestamp),
         )
         if inserted.rowcount:
@@ -191,7 +191,7 @@ class Domain:
                 raise conflict("The campus requires at least one active administrator.")
         self.put("UPDATE campus_memberships SET role=?,state=?,approved_by=? WHERE id=?",
                  (next_role, next_state, self.actor, str(membership_id)))
-        self.put("INSERT INTO membership_events VALUES (?,?,?,?,?,?,?,?,?)",
+        self.put("INSERT INTO membership_events(id,membership_id,actor_id,previous_role,previous_state,next_role,next_state,reason,created_at) VALUES (?,?,?,?,?,?,?,?,?)",
                  (uid(), str(membership_id), self.actor, old_role, old_state, next_role, next_state, data.reason, now()))
         self.audit(campus, "membership.decision", "membership", str(membership_id))
         return dict(self.one("SELECT id,user_id,campus_id,role,state FROM campus_memberships WHERE id=?", (str(membership_id),)))
@@ -213,7 +213,7 @@ class Domain:
             self.locate(parent, campus)
         location_id = uid()
         try:
-            self.put("INSERT INTO locations VALUES (?,?,?,?,?,?)",
+            self.put("INSERT INTO locations(id,campus_id,name,aliases,parent_id,is_collection_point) VALUES (?,?,?,?,?,?)",
                      (location_id, campus, data.name, encode(data.aliases), parent, int(data.is_collection_point)))
         except IntegrityError:
             raise conflict("This campus already has a location with that name.") from None

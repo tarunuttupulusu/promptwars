@@ -48,7 +48,7 @@ class Recovery:
 
     def append_evidence(self, claim, text):
         evidence_id = uid()
-        self.d.put("INSERT INTO private_evidence VALUES (?,NULL,?,?,?,?)",
+        self.d.put("INSERT INTO private_evidence(id,report_id,claim_id,author_id,body,created_at) VALUES (?,NULL,?,?,?,?)",
                    (evidence_id, claim["id"], self.d.actor, text, now()))
         return evidence_id
 
@@ -125,7 +125,7 @@ class Recovery:
         ]
         session = self.d.one(
             """SELECT id,claim_id,expires_at,failed_attempts,revoked_at,consumed_at,issued_at
-               FROM pickup_sessions WHERE claim_id=? ORDER BY issued_at DESC,rowid DESC LIMIT 1""",
+               FROM pickup_sessions WHERE claim_id=? ORDER BY issued_at DESC,id DESC LIMIT 1""",
             (row["id"],),
         )
         if session:
@@ -187,7 +187,7 @@ class Recovery:
         )]
         session = self.d.one(
             """SELECT id,claim_id,expires_at,failed_attempts,revoked_at,consumed_at,issued_at
-               FROM pickup_sessions WHERE claim_id=? ORDER BY issued_at DESC,rowid DESC LIMIT 1""",
+               FROM pickup_sessions WHERE claim_id=? ORDER BY issued_at DESC,id DESC LIMIT 1""",
             (claim["id"],),
         )
         if session:
@@ -234,7 +234,7 @@ class Recovery:
 
     def custody_status(self, report_id):
         return self.d.one(
-            "SELECT action,location_id FROM custody_events WHERE found_report_id=? ORDER BY created_at DESC,rowid DESC LIMIT 1",
+            "SELECT action,location_id FROM custody_events WHERE found_report_id=? ORDER BY created_at DESC,id DESC LIMIT 1",
             (report_id,),
         )
 
@@ -349,7 +349,7 @@ class Recovery:
         if data.action == "moved" and not self.in_custody(report["id"]):
             raise conflict("Record receipt before moving the item.")
         event_id, timestamp = uid(), now()
-        self.d.put("INSERT INTO custody_events VALUES (?,?,?,?,?,?,?,?)",
+        self.d.put("INSERT INTO custody_events(id,found_report_id,campus_id,staff_id,location_id,action,note_private,created_at) VALUES (?,?,?,?,?,?,?,?)",
                    (event_id, report["id"], report["campus_id"], self.d.actor, location["id"], data.action, data.note_private, timestamp))
         if report["reserved_claim_id"]:
             claim = self.d.one("SELECT * FROM claims WHERE id=?", (report["reserved_claim_id"],))
@@ -392,7 +392,7 @@ class Recovery:
                FROM custody_events c
                JOIN locations l ON l.id=c.location_id
                JOIN profiles p ON p.user_id=c.staff_id
-               WHERE c.campus_id=? ORDER BY c.created_at DESC,c.rowid DESC LIMIT 50""",
+               WHERE c.campus_id=? ORDER BY c.created_at DESC,c.id DESC LIMIT 50""",
             (campus,),
         )]
         listings = [
@@ -408,7 +408,7 @@ class Recovery:
             """SELECT f.id,f.report_id,l.safe_title,f.reporter_id,f.reason,f.state,f.reviewed_by,f.created_at
                FROM listing_flags f
                JOIN report_listings l ON l.report_id=f.report_id
-               WHERE l.campus_id=? ORDER BY f.created_at DESC,f.rowid DESC LIMIT 50""",
+               WHERE l.campus_id=? ORDER BY f.created_at DESC,f.id DESC LIMIT 50""",
             (campus,),
         )]
         paged = paginate(claims, limit, cursor)
@@ -478,7 +478,7 @@ class Recovery:
         receipt = uid()
         found = next(x for x in items if x["kind"] == "found")
         self.d.put(
-            "INSERT INTO handovers VALUES (?,?,?,?,?,?,?,?)",
+            "INSERT INTO handovers(id,claim_id,found_report_id,lost_report_id,pickup_session_id,staff_id,completed_at,idempotency_key) VALUES (?,?,?,?,?,?,?,?)",
             (receipt, claim["id"], found["id"], claim["lost_report_id"], session["id"], self.d.actor, timestamp, self.d.idempotency_key),
         )
         self.d.put("UPDATE pickup_sessions SET consumed_at=? WHERE id=?", (timestamp, session["id"]))
@@ -504,7 +504,7 @@ class Recovery:
         self.d.put("UPDATE claims SET state='returned',row_version=row_version+1,updated_at=? WHERE id=?", (timestamp, claim["id"]))
         result = self.d.claim(claim_id, staff=True)
         location = self.custody_status(found["id"])["location_id"]
-        self.d.put("INSERT INTO custody_events VALUES (?,?,?,?,?,'released',NULL,?)",
+        self.d.put("INSERT INTO custody_events(id,found_report_id,campus_id,staff_id,location_id,action,note_private,created_at) VALUES (?,?,?,?,?,'released',NULL,?)",
                    (uid(), found["id"], found["campus_id"], self.d.actor, location, timestamp))
         self.d.audit(claim["campus_id"], "handover.completed", "claim", claim["id"])
         self.claim_event(result, "handover.completed", "Item returned", "Staff recorded the completed handover.")
